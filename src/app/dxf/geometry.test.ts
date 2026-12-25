@@ -1,5 +1,6 @@
 import {describe, expect, test} from 'bun:test';
 
+import {findFrame} from './frame';
 import {ConvertOptions, clipRun, convert} from './geometry';
 import type {PageContent, Rect, Segment, Shape} from './model';
 import {parsePath} from './svg-path';
@@ -190,7 +191,10 @@ test('a filled ring keeps both of its edges', () => {
 });
 
 test('the DXF is in millimetres and at the given ratio', () => {
-  const text = writeDxf(convert(page(shape([[[0, 100, 72, 100]]])), box, all), 2);
+  const text = writeDxf(convert(page(shape([[[0, 100, 72, 100]]])), box, all), 2, {
+    width: 100,
+    height: 100,
+  });
   const lines = text.split(/\r?\n/).map(l => l.trim());
   const start = lines.lastIndexOf('AcDbLine');
   expect(Number(lines[lines.indexOf('11', start) + 1])).toBeCloseTo(50.8, 6);
@@ -256,5 +260,50 @@ describe('thick lines', () => {
     const dashed = shape([[[20, 60, 60, 60]]], {width: 2, dashed: true});
     const entities = convert(page(thin, dashed), box, thick);
     expect(entities.map(e => e.style.fill)).toEqual([false, false]);
+  });
+});
+
+describe('finding the frame around a point', () => {
+  const rounded = (r: Rect | null) =>
+    r && [r.x0, r.y0, r.x1, r.y1].map(v => Math.round(v * 10) / 10);
+  const frame = (x0: number, y0: number, x1: number, y1: number, width = 2) =>
+    shape([solid([x0, y0], [x1, y0], [x1, y1], [x0, y1])], {width});
+
+  test('takes the inner edge of the innermost box', () => {
+    const boxes = page(frame(5, 5, 95, 95), frame(20, 20, 60, 60));
+    expect(rounded(findFrame(boxes, 40, 40, 3))).toEqual([21, 21, 59, 59]);
+    expect(rounded(findFrame(boxes, 80, 80, 3))).toEqual([6, 6, 94, 94]);
+    expect(findFrame(boxes, 98, 98, 3)).toBeNull();
+  });
+
+  test('works on a table cell and skips tiny boxes', () => {
+    const lines = [
+      [10, 10, 90, 10],
+      [10, 30, 90, 30],
+      [10, 50, 90, 50],
+      [10, 10, 10, 50],
+      [40, 10, 40, 30],
+      [40, 30, 40, 50],
+      [90, 10, 90, 50],
+    ].map(s => shape([[s]], {width: 0}));
+    const table = page(...lines, frame(60, 40, 62, 42, 0));
+    expect(rounded(findFrame(table, 61, 41, 3))).toEqual([40, 30, 90, 50]);
+  });
+
+  test('leaves the frame itself out of the result', () => {
+    const content = page(frame(10, 10, 90, 90), shape([[[30, 50, 60, 50]]]));
+    const inside = findFrame(content, 50, 40, 3)!;
+    for (const thick of [false, true]) {
+      expect(convert(content, inside, {...all, thick})).toHaveLength(1);
+    }
+  });
+
+  test('three sides are not a frame', () => {
+    const open = [
+      [10, 10, 90, 10],
+      [10, 10, 10, 90],
+      [90, 10, 90, 90],
+    ];
+    expect(findFrame(page(...open.map(s => shape([[s]]))), 50, 50, 3)).toBeNull();
   });
 });

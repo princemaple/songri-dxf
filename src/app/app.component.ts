@@ -9,6 +9,7 @@ import {
   viewChild,
 } from '@angular/core';
 
+import {findFrame} from './dxf/frame';
 import {ConvertOptions, convert} from './dxf/geometry';
 import type {PageContent, Rect} from './dxf/model';
 import {Pdf} from './dxf/pdf';
@@ -19,11 +20,13 @@ type Mode = 'box' | 'measure' | 'pan';
 type Point = [number, number];
 
 const HINTS: Record<Mode, string> = {
-  box: '拖动框选区域 · 滚轮缩放 · 右键拖动平移',
+  box: '点方框内部自动选中 · 拖动框选 · 滚轮缩放 · 右键拖动平移',
   measure: '点两个点，会自动吸附到线的端点 · 滚轮缩放',
   pan: '拖动平移 · 滚轮缩放',
 };
 const SNAP_PIXELS = 10;
+/** Smaller frames on screen are parts of letters and symbols, not something to select. */
+const FRAME_PIXELS = 16;
 
 @Component({
   selector: 'app-root',
@@ -228,7 +231,8 @@ export class AppComponent implements OnDestroy {
   }
 
   download() {
-    const text = writeDxf(this.entities(), this.ratio());
+    const {x0, y0, x1, y1} = this.box()!;
+    const text = writeDxf(this.entities(), this.ratio(), {width: x1 - x0, height: y1 - y0});
     const url = URL.createObjectURL(new Blob([text], {type: 'application/dxf'}));
     const link = document.createElement('a');
     link.href = url;
@@ -282,15 +286,25 @@ export class AppComponent implements OnDestroy {
   }
 
   up(event: PointerEvent) {
-    if (event.pointerId !== this.grab?.id) return;
+    const grab = this.grab;
+    if (event.pointerId !== grab?.id) return;
     this.grab = null;
     const box = this.dragging();
     this.dragging.set(null);
     // Anything smaller is a click, not a box.
     const least = 4 / this.view().scale;
-    if (event.type === 'pointerup' && box && box.x1 - box.x0 > least && box.y1 - box.y0 > least) {
+    if (event.type !== 'pointerup' || grab.pan) return;
+    if (box && box.x1 - box.x0 > least && box.y1 - box.y0 > least) {
       this.box.set(box);
+    } else if (!box || (box.x1 - box.x0 <= least && box.y1 - box.y0 <= least)) {
+      this.selectFrame(grab.from);
     }
+  }
+
+  private selectFrame([x, y]: Point) {
+    const frame = findFrame(this.content()!, x, y, FRAME_PIXELS / this.view().scale);
+    if (frame) this.box.set(frame);
+    else this.say('这里没有找到方框，请拖动框选');
   }
 
   wheel(event: WheelEvent) {

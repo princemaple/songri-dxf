@@ -15,11 +15,22 @@ function layerName(entity: Entity): string {
   return `LINE_${name}_${(width * MM_PER_POINT).toFixed(2)}${dashed ? '_DASHED' : ''}`;
 }
 
-/** @param ratio real size over size on paper: 2 for a drawing at 1:2 */
-export function writeDxf(entities: Entity[], ratio: number): string {
+/**
+ * @param ratio real size over size on paper: 2 for a drawing at 1:2
+ * @param box size of the selection in points; its bottom left corner is the origin
+ */
+export function writeDxf(
+  entities: Entity[],
+  ratio: number,
+  box: {width: number; height: number},
+): string {
   const dxf = new DxfWriter();
   const scale = MM_PER_POINT * ratio;
   dxf.setUnits(Units.Millimeters);
+  // Without these, some programs assume inches or open on an empty part of the drawing.
+  dxf.setVariable('$MEASUREMENT', {70: 1});
+  dxf.setVariable('$EXTMIN', {10: 0, 20: 0, 30: 0});
+  dxf.setVariable('$EXTMAX', {10: box.width * scale, 20: box.height * scale, 30: 0});
   dxf.addLType('DASHED', '__ __ __ ', [3 * ratio, -1.5 * ratio]);
 
   for (const entity of entities) {

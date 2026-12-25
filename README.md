@@ -1,9 +1,10 @@
 # PDF 转 DXF
 
-Open a PDF, drag a box around part of a page, and download just that part as a DXF. Everything runs
+Open a PDF, click inside a frame or drag a box around part of a page, and download just that part as a DXF. Everything runs
 in the browser; files are never uploaded.
 
 - `src/app/dxf/pdf.worker.ts` reads the page with [MuPDF.js](https://mupdfjs.readthedocs.io) in a worker
+- `src/app/dxf/frame.ts` finds the frame around a click
 - `src/app/dxf/geometry.ts` clips to the box, joins lines, and turns Béziers back into arcs and circles
 - `src/app/dxf/solids.ts` puts back together fills that CAD programs split into pieces
 - `src/app/dxf/thicken.ts` turns thick lines into outlines
