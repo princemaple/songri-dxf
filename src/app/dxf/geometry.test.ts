@@ -27,6 +27,7 @@ const shape = (subpaths: Segment[][], more: Partial<Shape> = {}): Shape => ({
   cap: 'butt',
   join: 'miter',
   miterLimit: 10,
+  evenOdd: false,
   subpaths,
   ...more,
 });
@@ -38,7 +39,14 @@ const page = (...shapes: Shape[]): PageContent => ({
   annotations: 0,
 });
 const box: Rect = {x0: 0, y0: 0, x1: 100, y1: 100};
-const all: ConvertOptions = {cut: true, fills: true, text: true, textOutlines: true, thick: false};
+const all: ConvertOptions = {
+  cut: true,
+  fills: true,
+  text: true,
+  textOutlines: true,
+  solid: false,
+  thick: false,
+};
 
 describe('clipping', () => {
   test('cuts a line at both edges', () => {
@@ -305,5 +313,55 @@ describe('finding the frame around a point', () => {
       [90, 10, 90, 90],
     ];
     expect(findFrame(page(...open.map(s => shape([[s]]))), 50, 50, 3)).toBeNull();
+  });
+});
+
+describe('solid fills', () => {
+  const solidly = {...all, solid: true};
+  const loops = (content: PageContent, area = box, options = solidly) =>
+    convert(content, area, options).map(e => (e.type === 'solid' ? e.loops.length : e.type));
+  const square = (from: number, to: number) =>
+    solid([from, from], [to, from], [to, to], [from, to]);
+  const backwards = (from: number, to: number) =>
+    solid([from, from], [from, to], [to, to], [to, from]);
+
+  test('a letter with a hole is one fill with two loops, without an outline', () => {
+    expect(loops(page(filled(square(10, 50), backwards(20, 40))))).toEqual([2]);
+  });
+
+  test('a shape inside a hole is a fill of its own', () => {
+    const rings = {...page(filled(square(10, 90), square(20, 80), square(30, 70), square(40, 60)))};
+    rings.shapes[0].evenOdd = true;
+    expect(loops(rings)).toEqual([2, 2]);
+  });
+
+  test('shapes that lie apart are filled apart', () => {
+    expect(loops(page(filled(square(10, 20), square(50, 60))))).toEqual([1, 1]);
+  });
+
+  test('follows the fill rule of the PDF', () => {
+    // Both squares run the same way, so only even-odd leaves a hole.
+    const shapes = filled(square(10, 50), square(20, 40), square(60, 70));
+    expect(loops(page(shapes))).toEqual([1, 1]);
+    expect(loops(page({...shapes, evenOdd: true}))).toEqual([2, 1]);
+  });
+
+  test('a fill cut by the box is closed along its edge', () => {
+    const [cut] = convert(page(filled(square(-20, 30))), box, solidly);
+    if (cut.type !== 'solid') throw new Error(cut.type);
+    const xs = cut.loops[0].map(v => Math.round(v.x));
+    const ys = cut.loops[0].map(v => Math.round(v.y));
+    expect([Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)]).toEqual([
+      0, 30, 70, 100,
+    ]);
+    const whole = convert(page(filled(square(-20, 30))), box, {...solidly, cut: false});
+    expect(whole[0].type === 'solid' && Math.min(...whole[0].loops[0].map(v => v.x))).toBe(-20);
+  });
+
+  test('lines stay single lines and carry their width', () => {
+    const entities = convert(page(shape([[[20, 50, 60, 50]]], {width: 2})), box, solidly);
+    expect(entities.map(e => e.type)).toEqual(['polyline']);
+    const text = writeDxf(entities, 1, {width: 100, height: 100}, true).replace(/\r/g, '');
+    expect(Number(/AcDbPolyline[\s\S]*?\n\s*43\n([\d.]+)/.exec(text)?.[1])).toBeCloseTo(0.7056, 3);
   });
 });

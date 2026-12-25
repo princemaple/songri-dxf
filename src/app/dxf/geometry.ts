@@ -1,3 +1,4 @@
+import {fillAreas} from './fill';
 import type {PageContent, Rect, Segment, Shape, Style, TextRun} from './model';
 import {isPiece, mergePieces} from './solids';
 import {thicken} from './thicken';
@@ -8,7 +9,7 @@ const TOLERANCE = 0.01;
 const JOIN_TOLERANCE = 0.03;
 
 /** 0.15 mm on paper, in points: thinner lines are drawn as lines, not as shapes. */
-const THICK = (0.15 * 72) / 25.4;
+export const THICK = (0.15 * 72) / 25.4;
 
 export const FILLED = {
   width: 0,
@@ -17,6 +18,7 @@ export const FILLED = {
   cap: 'butt',
   join: 'miter',
   miterLimit: 10,
+  evenOdd: false,
 } as const;
 
 /** Entity coordinates: points, origin at the bottom left of the box, y pointing up. */
@@ -31,6 +33,7 @@ export type Entity = {style: Style} & (
   | {type: 'polyline'; vertices: Vertex[]; closed: boolean}
   | {type: 'arc'; x: number; y: number; r: number; start: number; end: number}
   | {type: 'circle'; x: number; y: number; r: number}
+  | {type: 'solid'; loops: Vertex[][]}
   | {type: 'text'; x: number; y: number; size: number; angle: number; value: string}
 );
 
@@ -41,7 +44,9 @@ export interface ConvertOptions {
   text: boolean;
   /** Turn text into the outlines of its letters; otherwise it stays text, in the font of the CAD program. */
   textOutlines: boolean;
-  /** Turn lines of at least `THICK` into outlines as wide as they are drawn. */
+  /** Fill shapes and letters, and give lines their width; otherwise draw only outlines. */
+  solid: boolean;
+  /** Without `solid`: turn lines of at least `THICK` into outlines as wide as they are drawn. */
   thick: boolean;
 }
 
@@ -55,14 +60,27 @@ interface Piece {
 
 export function convert(page: PageContent, box: Rect, options: ConvertOptions): Entity[] {
   const groups = new Map<string, {style: Style; runs: Segment[][]}>();
-  const isThick = (s: Shape) => options.thick && !s.dashed && s.width >= THICK;
+  const isThick = (s: Shape) => options.thick && !options.solid && !s.dashed && s.width >= THICK;
   const lines = page.shapes.filter(shape => !shape.fill);
   const outlines = lines.filter(shape => !isThick(shape));
   if (options.thick) outlines.push(...thickLines(page, lines.filter(isThick)));
   if (options.fills) outlines.push(...solids(page));
   if (options.text && options.textOutlines) outlines.push(...page.texts.flatMap(toShapes));
 
+  const entities: Entity[] = [];
+  const flip = (run: Segment[]) => run.map(s => s.map((v, i) => (i % 2 ? box.y1 - v : v - box.x0)));
+
   for (const shape of outlines) {
+    if (options.solid && shape.fill) {
+      const {color, width, dashed, fill, text} = shape;
+      for (const area of fillAreas(shape, box, options.cut)) {
+        const loops = area.map(run => toLoop(flip(run))).filter(loop => loop.length > 1);
+        const style = {color, width, dashed, fill, text};
+        if (loops.length) entities.push({type: 'solid', style, loops});
+      }
+      continue;
+    }
+
     const visible = shape.clip ? intersect(box, shape.clip) : box;
     if (!visible) continue;
 
@@ -83,11 +101,9 @@ export function convert(page: PageContent, box: Rect, options: ConvertOptions): 
     }
   }
 
-  const entities: Entity[] = [];
   for (const {style, runs} of groups.values()) {
     for (const run of joinRuns(dropRepeats(runs))) {
-      const flipped = run.map(s => s.map((v, i) => (i % 2 ? box.y1 - v : v - box.x0)));
-      const entity = toEntity(flipped, style);
+      const entity = toEntity(flip(run), style);
       if (entity) entities.push(entity);
     }
   }
@@ -121,6 +137,7 @@ function thickLines(page: PageContent, lines: Shape[]): Shape[] {
         ...FILLED,
         color: group[0].color,
         clip: group[0].clip,
+        evenOdd: true,
         subpaths: thicken(run, group[0]),
       })),
     );
@@ -418,6 +435,25 @@ function toEntity(run: Segment[], style: Style): Entity | null {
   const vertices = pieces.map(p => ({x: p.x0, y: p.y0, bulge: p.bulge}));
   if (!closed) vertices.push({x: last.x1, y: last.y1, bulge: 0});
   return {type: 'polyline', style, vertices: dropMidpoints(vertices, closed), closed};
+}
+
+/** The vertices of a closed run. */
+function toLoop(run: Segment[]): Vertex[] {
+  const entity = toEntity(run, {color: '', width: 0, dashed: false, fill: true});
+  if (entity?.type === 'circle') return arcVertices(entity.x, entity.y, entity.r, 0, 360);
+  return entity?.type === 'polyline' ? entity.vertices : [];
+}
+
+/** An arc as two halves, since one bulge cannot stand for a full turn. Angles in degrees. */
+export function arcVertices(x: number, y: number, r: number, start: number, end: number): Vertex[] {
+  const sweep = end > start ? end - start : end - start + 360;
+  const bulge = Math.tan((sweep * Math.PI) / 180 / 8);
+  const at = (degrees: number, b: number) => {
+    const a = (degrees * Math.PI) / 180;
+    return {x: x + r * Math.cos(a), y: y + r * Math.sin(a), bulge: b};
+  };
+  const vertices = [at(start, bulge), at(start + sweep / 2, bulge)];
+  return sweep === 360 ? vertices : [...vertices, at(end, 0)];
 }
 
 /** Remove vertices in the middle of a straight line. */

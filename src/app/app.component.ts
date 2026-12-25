@@ -13,7 +13,7 @@ import {findFrame} from './dxf/frame';
 import {ConvertOptions, convert} from './dxf/geometry';
 import type {PageContent, Rect} from './dxf/model';
 import {Pdf} from './dxf/pdf';
-import {outline} from './dxf/preview';
+import {preview} from './dxf/preview';
 import {MM_PER_POINT, writeDxf} from './dxf/write';
 
 type Mode = 'box' | 'measure' | 'pan';
@@ -39,12 +39,16 @@ export class AppComponent implements OnDestroy {
     {id: 'measure', label: '量尺寸'},
     {id: 'pan', label: '平移'},
   ];
-  readonly toggles: {key: keyof ConvertOptions; label: string}[] = [
+  readonly styles = [
+    {solid: true, label: '实心'},
+    {solid: false, label: '轮廓线'},
+  ];
+  readonly toggles: {key: keyof ConvertOptions; label: string; outlineOnly?: boolean}[] = [
     {key: 'cut', label: '在框边剪断线条'},
-    {key: 'fills', label: '包含填充图形的轮廓'},
+    {key: 'fills', label: '包含填充图形'},
     {key: 'text', label: '包含文字'},
-    {key: 'textOutlines', label: '文字转成轮廓线'},
-    {key: 'thick', label: '粗线（0.15 mm 起）转成轮廓线'},
+    {key: 'textOutlines', label: '文字转成图形'},
+    {key: 'thick', label: '粗线（0.15 mm 起）转成轮廓线', outlineOnly: true},
   ];
 
   fileName = signal('');
@@ -64,6 +68,7 @@ export class AppComponent implements OnDestroy {
     fills: true,
     text: true,
     textOutlines: true,
+    solid: true,
     thick: false,
   });
   ratio = signal(1);
@@ -73,6 +78,7 @@ export class AppComponent implements OnDestroy {
   points = signal<Point[]>([]);
   private hover = signal<Point | null>(null);
 
+  shownToggles = computed(() => this.toggles.filter(t => !t.outlineOnly || !this.options().solid));
   hint = computed(() => HINTS[this.mode()]);
   entities = computed(() => {
     const [content, box] = [this.content(), this.box()];
@@ -90,7 +96,7 @@ export class AppComponent implements OnDestroy {
   });
   private preview = computed(() => {
     const box = this.box();
-    return box && outline(this.entities(), box);
+    return box && preview(this.entities(), box, this.options().solid);
   });
   private ends = computed(() =>
     (this.content()?.shapes ?? []).flatMap(shape =>
@@ -201,6 +207,10 @@ export class AppComponent implements OnDestroy {
     this.options.update(options => ({...options, [key]: !options[key]}));
   }
 
+  setSolid(solid: boolean) {
+    this.options.update(options => ({...options, solid}));
+  }
+
   setRatio(value: string) {
     if (Number(value) > 0) this.ratio.set(Number(value));
     else this.say('比例要大于 0');
@@ -232,7 +242,8 @@ export class AppComponent implements OnDestroy {
 
   download() {
     const {x0, y0, x1, y1} = this.box()!;
-    const text = writeDxf(this.entities(), this.ratio(), {width: x1 - x0, height: y1 - y0});
+    const size = {width: x1 - x0, height: y1 - y0};
+    const text = writeDxf(this.entities(), this.ratio(), size, this.options().solid);
     const url = URL.createObjectURL(new Blob([text], {type: 'application/dxf'}));
     const link = document.createElement('a');
     link.href = url;
@@ -303,8 +314,10 @@ export class AppComponent implements OnDestroy {
 
   private selectFrame([x, y]: Point) {
     const frame = findFrame(this.content()!, x, y, FRAME_PIXELS / this.view().scale);
-    if (frame) this.box.set(frame);
-    else this.say('这里没有找到方框，请拖动框选');
+    if (frame) {
+      this.box.set(frame);
+      this.notice.set(null);
+    } else this.say('这里没有找到方框，请拖动框选');
   }
 
   wheel(event: WheelEvent) {
@@ -422,9 +435,14 @@ export class AppComponent implements OnDestroy {
         // Fade the page, so that what will be exported stands out.
         c.fillStyle = 'rgb(255 255 255 / 0.75)';
         c.fillRect(...rect(box));
-        c.strokeStyle = '#dc2626';
+        c.strokeStyle = c.fillStyle = '#dc2626';
+        for (const path of preview.solids) c.fill(path, 'evenodd');
+        for (const {path, width} of preview.wide) {
+          c.lineWidth = Math.max(width, 1.25 * pixel);
+          c.stroke(path);
+        }
         c.lineWidth = 1.25 * pixel;
-        c.stroke(preview);
+        c.stroke(preview.lines);
       }
       c.fillStyle = 'rgb(37 99 235 / 0.06)';
       c.fillRect(...rect(box));

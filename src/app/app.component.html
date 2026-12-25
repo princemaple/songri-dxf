@@ -159,7 +159,24 @@
 
         <fieldset class="m-0 flex flex-col gap-2 border-0 p-0">
           <legend class="mb-2 p-0 font-semibold text-slate-900">选项</legend>
-          @for (option of toggles; track option.key) {
+          <div class="flex overflow-hidden rounded-md ring-1 ring-slate-300">
+            @for (style of styles; track style.label) {
+              <button
+                type="button"
+                class="flex-1 cursor-pointer border-0 px-3 py-1.5"
+                [class]="
+                  options().solid === style.solid
+                    ? 'bg-blue-600 text-white'
+                    : 'bg-white text-slate-700'
+                "
+                [attr.aria-pressed]="options().solid === style.solid"
+                (click)="setSolid(style.solid)"
+              >
+                {{ style.label }}
+              </button>
+            }
+          </div>
+          @for (option of shownToggles(); track option.key) {
             <label class="flex cursor-pointer items-center gap-2">
               <input
                 type="checkbox"

@@ -7,6 +7,7 @@ in the browser; files are never uploaded.
 - `src/app/dxf/frame.ts` finds the frame around a click
 - `src/app/dxf/geometry.ts` clips to the box, joins lines, and turns Béziers back into arcs and circles
 - `src/app/dxf/solids.ts` puts back together fills that CAD programs split into pieces
+- `src/app/dxf/fill.ts` works out the areas to fill, with their holes
 - `src/app/dxf/thicken.ts` turns thick lines into outlines
 - `src/app/dxf/write.ts` writes the DXF, in millimetres, with a layer per colour and line width
 

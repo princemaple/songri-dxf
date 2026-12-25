@@ -1,13 +1,30 @@
-import {Entity, circleOf} from './geometry';
+import {Entity, THICK, Vertex, circleOf} from './geometry';
 import type {Rect} from './model';
 
 const radians = (degrees: number) => (degrees * Math.PI) / 180;
 
 /** The converted entities themselves, back in page coordinates, so the preview shows the result. */
-export function outline(entities: Entity[], box: Rect): Path2D {
+function outline(entities: Entity[], box: Rect): Path2D {
   const path = new Path2D();
   const X = (x: number) => box.x0 + x;
   const Y = (y: number) => box.y1 - y;
+
+  const trace = (vertices: Vertex[], closed: boolean) => {
+    path.moveTo(X(vertices[0].x), Y(vertices[0].y));
+    for (let i = 0; i < vertices.length - (closed ? 0 : 1); i++) {
+      const a = vertices[i];
+      const b = vertices[(i + 1) % vertices.length];
+      if (!a.bulge) {
+        path.lineTo(X(b.x), Y(b.y));
+        continue;
+      }
+      const {x, y, r} = circleOf({x0: a.x, y0: a.y, x1: b.x, y1: b.y, bulge: a.bulge});
+      const from = Math.atan2(a.y - y, a.x - x);
+      const to = Math.atan2(b.y - y, b.x - x);
+      path.arc(X(x), Y(y), r, -from, -to, a.bulge > 0);
+    }
+    if (closed) path.closePath();
+  };
 
   for (const entity of entities) {
     switch (entity.type) {
@@ -39,24 +56,34 @@ export function outline(entities: Entity[], box: Rect): Path2D {
         path.closePath();
         break;
       }
-      case 'polyline': {
-        const {vertices, closed} = entity;
-        path.moveTo(X(vertices[0].x), Y(vertices[0].y));
-        for (let i = 0; i < vertices.length - (closed ? 0 : 1); i++) {
-          const a = vertices[i];
-          const b = vertices[(i + 1) % vertices.length];
-          if (!a.bulge) {
-            path.lineTo(X(b.x), Y(b.y));
-            continue;
-          }
-          const {x, y, r} = circleOf({x0: a.x, y0: a.y, x1: b.x, y1: b.y, bulge: a.bulge});
-          const from = Math.atan2(a.y - y, a.x - x);
-          const to = Math.atan2(b.y - y, b.x - x);
-          path.arc(X(x), Y(y), r, -from, -to, a.bulge > 0);
-        }
-        if (closed) path.closePath();
-      }
+      case 'polyline':
+        trace(entity.vertices, entity.closed);
+        break;
+      case 'solid':
+        for (const loop of entity.loops) trace(loop, true);
     }
   }
   return path;
+}
+
+export interface Preview {
+  /** Drawn as thin lines, whatever the zoom. */
+  lines: Path2D;
+  /** Filled one by one, so that overlaps stay solid. */
+  solids: Path2D[];
+  /** Lines with a width, in points. */
+  wide: {path: Path2D; width: number}[];
+}
+
+export function preview(entities: Entity[], box: Rect, solid: boolean): Preview {
+  const isSolid = (e: Entity) => e.type === 'solid';
+  const isWide = (e: Entity) => solid && !e.style.fill && e.style.width >= THICK;
+  return {
+    lines: outline(
+      entities.filter(e => !isSolid(e) && !isWide(e)),
+      box,
+    ),
+    solids: entities.filter(isSolid).map(e => outline([e], box)),
+    wide: entities.filter(isWide).map(e => ({path: outline([e], box), width: e.style.width})),
+  };
 }

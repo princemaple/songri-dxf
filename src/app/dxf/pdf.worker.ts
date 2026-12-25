@@ -172,12 +172,12 @@ function read(
   const text = new TextCollector(texts, clip);
   // No image callbacks here: MuPDF.js would free the images it passes without owning them.
   const device = new mupdf.Device({
-    fillPath(path, _evenOdd, ctm, colorspace, color, alpha) {
+    fillPath(path, evenOdd, ctm, colorspace, color, alpha) {
       if (!isHidden() && alpha !== 0) {
         const hex = toHex(colorspace, color);
         // White fills blank out what is behind them; they are not part of the drawing.
         if (hex !== '#ffffff') {
-          addShape(path, ctm, {...FILLED, color: hex});
+          addShape(path, ctm, {...FILLED, color: hex, evenOdd});
         }
       }
       release(path, colorspace);
@@ -193,6 +193,7 @@ function read(
           cap: CAPS[stroke.getLineCap()] ?? 'butt',
           join: JOINS[stroke.getLineJoin()] ?? 'miter',
           miterLimit: stroke.getMiterLimit(),
+          evenOdd: false,
         });
       }
       release(path, stroke, colorspace);

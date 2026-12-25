@@ -24,6 +24,8 @@ export interface Shape extends Style {
   cap: 'butt' | 'round' | 'square';
   join: 'miter' | 'round' | 'bevel';
   miterLimit: number;
+  /** Which fill rule applies: even-odd if set, otherwise nonzero. */
+  evenOdd: boolean;
   /** One array per subpath. */
   subpaths: Segment[][];
   /** What the PDF itself lets show, when it clips the shape. */
