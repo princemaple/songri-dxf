@@ -335,6 +335,14 @@ describe('solid fills', () => {
     expect(loops(rings)).toEqual([2, 2]);
   });
 
+  test('a hole that touches the edge and is drawn in one go with it stays a hole', () => {
+    // Around the square, and from its top left corner around a triangle inside it.
+    const tied = solid([10, 10], [50, 10], [50, 50], [10, 50], [10, 10], [20, 40], [40, 20]);
+    const [fill] = convert(page(filled(tied)), box, solidly);
+    if (fill.type !== 'solid') throw new Error(fill.type);
+    expect(fill.loops.map(loop => loop.length).sort()).toEqual([3, 4]);
+  });
+
   test('shapes that lie apart are filled apart', () => {
     expect(loops(page(filled(square(10, 20), square(50, 60))))).toEqual([1, 1]);
   });

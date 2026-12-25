@@ -8,8 +8,8 @@ const TOLERANCE = 0.01;
 /** Ends closer than this, in points on paper, count as touching. */
 const JOIN_TOLERANCE = 0.03;
 
-/** 0.15 mm on paper, in points: thinner lines are drawn as lines, not as shapes. */
-export const THICK = (0.15 * 72) / 25.4;
+/** 0.1 mm on paper, in points: thinner lines are drawn as lines, not as shapes. */
+export const THICK = (0.1 * 72) / 25.4;
 
 export const FILLED = {
   width: 0,

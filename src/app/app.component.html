@@ -73,13 +73,17 @@
           >
             适合窗口
           </button>
-          <button
-            type="button"
-            class="cursor-pointer border-0 border-l border-solid border-slate-200 bg-white px-3 py-2 text-slate-700"
-            (click)="rotate()"
-          >
-            旋转 90°
-          </button>
+          @for (turn of turnButtons; track turn.by) {
+            <button
+              type="button"
+              class="cursor-pointer border-0 border-l border-solid border-slate-200 bg-white px-3 py-2 text-slate-700"
+              [title]="turn.label"
+              [attr.aria-label]="turn.label"
+              (click)="rotate(turn.by)"
+            >
+              {{ turn.icon }}
+            </button>
+          }
         </div>
         <p
           class="pointer-events-none absolute bottom-3 left-3 m-0 rounded bg-white/90 px-2 py-1 text-xs text-slate-600"

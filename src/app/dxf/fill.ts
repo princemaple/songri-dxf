@@ -11,6 +11,9 @@ import {
 import {flatten, intersect} from './geometry';
 import type {Rect, Segment, Shape} from './model';
 
+/** Corners closer than this, in points on paper, are the same. */
+const TOUCHING = 0.02;
+
 type Points = {x: number; y: number}[];
 
 interface Loop {
@@ -34,7 +37,7 @@ export function fillAreas(shape: Shape, box: Rect, cut: boolean): Segment[][][] 
     const crossed = limits.filter(limit => !holds(limit, bounds));
     const runs = loops.map(loop => loop.run);
     if (!crossed.length && alternates(runs, shape.evenOdd)) {
-      areas.push(...nest(runs));
+      areas.push(...nest(runs.flatMap(untie)));
       continue;
     }
 
@@ -48,9 +51,27 @@ export function fillAreas(shape: Shape, box: Rect, cut: boolean): Segment[][][] 
       ];
       outline = intersectD(outline, [corners], FillRule.NonZero, 4);
     }
-    if (outline.length) areas.push(...nest(outline.map(toRun)));
+    if (outline.length) areas.push(...nest(outline.map(toRun).flatMap(untie)));
   }
   return areas;
+}
+
+/**
+ * Split a loop wherever it comes back to a corner it has passed. A hole that touches the edge of its
+ * shape can be drawn in one go with it, and some viewers then fill the hole.
+ */
+function untie(run: Segment[]): Segment[][] {
+  const out: Segment[][] = [];
+  const path: Segment[] = [];
+  for (const segment of run) {
+    path.push(segment);
+    const [x, y] = segment.slice(-2);
+    const back = path.findIndex(s => Math.hypot(s[0] - x, s[1] - y) <= TOUCHING);
+    if (back >= 0) out.push(path.splice(back));
+  }
+  if (path.length) out.push(path);
+  // Steps too short to see close on themselves at once, and leave nothing to fill.
+  return out.filter(loop => Math.abs(areaD(toPoints(loop))) > TOUCHING * TOUCHING);
 }
 
 /** Each outer loop with its holes. What lies inside a hole is an area of its own: some viewers drop it. */

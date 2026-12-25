@@ -39,6 +39,10 @@ export class AppComponent implements OnDestroy {
     {id: 'measure', label: '量尺寸'},
     {id: 'pan', label: '平移'},
   ];
+  readonly turnButtons = [
+    {by: 3, icon: '↺', label: '向左旋转 90°'},
+    {by: 1, icon: '↻', label: '向右旋转 90°'},
+  ];
   readonly styles = [
     {solid: true, label: '实心'},
     {solid: false, label: '轮廓线'},
@@ -48,7 +52,7 @@ export class AppComponent implements OnDestroy {
     {key: 'fills', label: '包含填充图形'},
     {key: 'text', label: '包含文字'},
     {key: 'textOutlines', label: '文字转成图形'},
-    {key: 'thick', label: '粗线（0.15 mm 起）转成轮廓线', outlineOnly: true},
+    {key: 'thick', label: '粗线（0.1 mm 起）转成轮廓线', outlineOnly: true},
   ];
 
   fileName = signal('');
@@ -168,9 +172,19 @@ export class AppComponent implements OnDestroy {
     }
   }
 
-  rotate() {
-    this.turns = (this.turns + 1) % 4;
-    void this.go(this.index());
+  /** @param by quarter turns clockwise: 1 or 3 */
+  async rotate(by: number) {
+    const {x1: width, y1: height} = this.content()!.bounds;
+    const box = this.box();
+    this.turns = (this.turns + by) % 4;
+    await this.go(this.index());
+    if (!box) return;
+    const {x0, y0, x1, y1} = box;
+    this.box.set(
+      by === 1
+        ? {x0: height - y1, y0: x0, x1: height - y0, y1: x1}
+        : {x0: y0, y0: width - x1, x1: y1, y1: width - x0},
+    );
   }
 
   async toggleAnnotations() {
