@@ -133,12 +133,6 @@ function release(...objects: {destroy(): void}[]) {
   for (const object of objects) object.destroy();
 }
 
-/** MuPDF.js wraps the fonts of a text without owning them, yet would free them when collected. */
-function disown(font: Mupdf.Font) {
-  const {_finalizer} = mupdf.Font as unknown as {_finalizer?: FinalizationRegistry<unknown>};
-  _finalizer?.unregister(font);
-}
-
 const glyphs = new Map<string, Segment[][] | null>();
 /** The outline of a glyph, one unit to the em, or null if it has none. */
 function glyphOutline(font: Mupdf.Font, glyph: number, unicode: number): Segment[][] | null {
@@ -216,7 +210,6 @@ function read(
   };
 
   const text = new TextCollector(texts, clip);
-  // No image callbacks here: MuPDF.js would free the images it passes without owning them.
   const device = new mupdf.Device({
     fillPath(path, evenOdd, ctm, colorspace, color, alpha) {
       if (!isHidden() && alpha !== 0) {
@@ -384,9 +377,7 @@ class TextCollector {
 
   add(text: Mupdf.Text, ctm: Mupdf.Matrix, color: string) {
     text.walk({
-      beginSpan: disown,
       showGlyph: (font, trm, glyph, unicode, wmode) => {
-        disown(font);
         const [a, b, c, d, x, y] = mupdf.Matrix.concat(trm, ctm);
         const size = Math.hypot(c, d);
         if (!size || unicode < 32) return;
