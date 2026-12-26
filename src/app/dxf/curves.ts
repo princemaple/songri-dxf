@@ -1,7 +1,5 @@
-import type {Segment} from './model';
+import type {Matrix, Segment, TextRun} from './model';
 
-/** [a, b, c, d, e, f]: x' = a x + c y + e, y' = b x + d y + f. */
-export type Matrix = [number, number, number, number, number, number];
 type Point = [number, number];
 
 /** The matrix that first applies `n`, then `m`. */
@@ -18,6 +16,18 @@ export const apply = (m: Matrix, x: number, y: number): Point => [
   m[0] * x + m[2] * y + m[4],
   m[1] * x + m[3] * y + m[5],
 ];
+
+export const mapSegment = (m: Matrix, s: Segment): Segment =>
+  s.map((v, i) => (i % 2 ? m[1] * s[i - 1] + m[3] * v + m[5] : m[0] * v + m[2] * s[i + 1] + m[4]));
+
+/** The outlines of every letter where it stands on the page, or null if the font has none. */
+export const outlinesOf = ({outlines, glyphs}: TextRun): Segment[][][] | null =>
+  glyphs
+    ? glyphs.outlines.map((outline, i) => {
+        const matrix = multiply(glyphs.matrix, [1, 0, 0, 1, glyphs.offsets[i], 0]);
+        return outline.map(run => run.map(s => mapSegment(matrix, s)));
+      })
+    : outlines;
 
 /** Part of an ellipse with half axes u and v, as Béziers of at most a quarter turn. */
 export function conic(

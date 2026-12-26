@@ -1,4 +1,7 @@
-import type {Marker, PageContent, Request, Segment} from './model';
+import type {Marker, Matrix, PageContent, Request, Segment} from './model';
+
+/** Browsers take ever longer to add to a path that is already long. */
+const LONG_PATH = 1000;
 
 interface Layer {
   path: Path2D;
@@ -8,18 +11,28 @@ interface Layer {
   dashed: boolean;
 }
 
+interface Letter {
+  path: Path2D;
+  offset: number;
+  matrix: Matrix;
+  color: string;
+}
+
 /** Draws a page that MuPDF knows nothing about. */
 export class PagePainter {
   private readonly layers: Layer[] = [];
+  private readonly letters: Letter[] = [];
   private readonly points: Marker[];
 
   constructor(page: PageContent) {
     this.points = page.points ?? [];
+    let length = 0;
     for (const {color, fill, width, dashed, subpaths} of page.shapes) {
       let layer = this.layers.at(-1);
       // Lines that look the same are drawn in one go, which is far quicker.
       if (
         !layer ||
+        length > LONG_PATH ||
         fill ||
         layer.fill ||
         layer.color !== color ||
@@ -27,15 +40,22 @@ export class PagePainter {
         layer.dashed !== dashed
       ) {
         this.layers.push((layer = {path: new Path2D(), color, fill, width, dashed}));
+        length = 0;
       }
       trace(layer.path, subpaths);
+      for (const run of subpaths) length += run.length;
     }
-    for (const {outlines, color} of page.texts) {
-      for (const glyph of outlines ?? []) {
-        const path = new Path2D();
-        trace(path, glyph);
-        this.layers.push({path, color, fill: true, width: 0, dashed: false});
-      }
+    const paths = new Map<Segment[][], Path2D>();
+    for (const {glyphs, color} of page.texts) {
+      if (!glyphs) continue;
+      glyphs.outlines.forEach((outline, i) => {
+        let path = paths.get(outline);
+        if (!path) {
+          paths.set(outline, (path = new Path2D()));
+          trace(path, outline);
+        }
+        this.letters.push({path, offset: glyphs.offsets[i], matrix: glyphs.matrix, color});
+      });
     }
   }
 
@@ -44,7 +64,8 @@ export class PagePainter {
     const c = canvas.getContext('2d')!;
     c.fillStyle = '#fff';
     c.fillRect(0, 0, width, height);
-    c.setTransform(scale, 0, 0, scale, -x * scale, -y * scale);
+    const toPage = () => c.setTransform(scale, 0, 0, scale, -x * scale, -y * scale);
+    toPage();
     for (const layer of this.layers) {
       if (layer.fill) {
         c.fillStyle = layer.color;
@@ -56,6 +77,14 @@ export class PagePainter {
       c.setLineDash(layer.dashed ? [8 / scale, 4 / scale] : []);
       c.stroke(layer.path);
     }
+    for (const {path, offset, matrix, color} of this.letters) {
+      toPage();
+      c.transform(...matrix);
+      c.translate(offset, 0);
+      c.fillStyle = color;
+      c.fill(path, 'evenodd');
+    }
+    toPage();
     // Points have no size, so they are marked by a cross that stays the same on screen.
     c.setLineDash([]);
     c.lineWidth = 1 / scale;

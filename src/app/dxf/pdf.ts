@@ -1,4 +1,5 @@
 import type {Opened, PageContent, Request} from './model';
+import {type PackedPage, unpack} from './pack';
 
 interface Pending {
   resolve(value: unknown): void;
@@ -29,7 +30,7 @@ export class Pdf {
   }
 
   page(index: number, turns: number, annotations: boolean): Promise<PageContent> {
-    return this.send({type: 'page', index, turns, annotations});
+    return this.send<PackedPage>({type: 'page', index, turns, annotations}).then(unpack);
   }
 
   render(area: Omit<Extract<Request, {type: 'render'}>, 'type'>): Promise<ImageBitmap> {

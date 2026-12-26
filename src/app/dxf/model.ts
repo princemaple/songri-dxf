@@ -46,6 +46,18 @@ export interface Shape extends Style {
   clip: Rect | null;
 }
 
+/** [a, b, c, d, e, f]: x' = a x + c y + e, y' = b x + d y + f. */
+export type Matrix = [number, number, number, number, number, number];
+
+/** The letters of a text, one unit to the em. */
+export interface Glyphs {
+  /** Shared by every place a letter is used, so that long texts stay small. */
+  outlines: Segment[][][];
+  /** How far along the line each of them stands. */
+  offsets: number[];
+  matrix: Matrix;
+}
+
 export interface TextRun {
   x: number;
   y: number;
@@ -59,6 +71,8 @@ export interface TextRun {
   layer?: LayerInfo;
   /** Closed subpaths of every letter, or null if the font has no outlines. */
   outlines: Segment[][][] | null;
+  /** Used instead of `outlines` for text from a DXF. */
+  glyphs?: Glyphs | null;
   color: string;
   clip: Rect | null;
 }

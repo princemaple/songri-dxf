@@ -1,8 +1,8 @@
-import {type Matrix, apply, conic, multiply, spline} from './curves';
+import {apply, conic, mapSegment, multiply, spline} from './curves';
 import {type Item, type Tag, parseDxf} from './dxf-tags';
 import {type Letters, type Line, formatText, layOut, plainText} from './dxf-text';
 import {FILLED, joinRuns} from './geometry';
-import type {LayerInfo, Marker, PageContent, Rect, Segment, Shape, TextRun} from './model';
+import type {LayerInfo, Marker, Matrix, PageContent, Rect, Segment, Shape, TextRun} from './model';
 
 const POINTS_PER_MM = 72 / 25.4;
 /** Millimetres per drawing unit, by $INSUNITS. */
@@ -117,7 +117,7 @@ export function turnPage(page: PageContent, turns: number): PageContent {
         x,
         y,
         angle: (t.angle - 90 * turns + 360) % 360,
-        outlines: t.outlines?.map(all) ?? null,
+        glyphs: t.glyphs && {...t.glyphs, matrix: multiply(m, t.glyphs.matrix)},
       };
     }),
   };
@@ -410,13 +410,13 @@ class Reader {
       }
       // A piece that gets wider or narrower, such as an arrowhead.
       const [nx, ny] = [-(b.y - a.y) / length / 2, (b.x - a.x) / length / 2];
-      const corners: [number, number][] = [
+      const reach: [number, number][] = [
         [a.x + nx * a.start, a.y + ny * a.start],
         [b.x + nx * a.end, b.y + ny * a.end],
         [b.x - nx * a.end, b.y - ny * a.end],
         [a.x - nx * a.start, a.y - ny * a.start],
       ];
-      this.fill(m, [polygon(corners)], look);
+      this.fill(m, [polygon(reach)], look);
     }
   }
 
@@ -492,10 +492,13 @@ class Reader {
       const wide = Math.hypot(t[0], t[1]);
       if (!wide) continue;
       const size = Math.abs(t[0] * t[3] - t[1] * t[2]) / wide;
-      const outlines = run.glyphs.map(
-        ({x, outline}) =>
-          outline?.map(subpath => subpath.map(s => mapSegment(t, s, x))).filter(isDrawn) ?? null,
-      );
+      const drawn = run.glyphs.filter(g => g.outline?.length);
+      const glyphs = {
+        outlines: drawn.map(g => g.outline!),
+        offsets: drawn.map(g => g.x),
+        matrix: t,
+      };
+      const isWhole = run.glyphs.every(g => g.outline);
       this.texts.push({
         x: t[4],
         y: t[5],
@@ -504,7 +507,8 @@ class Reader {
         angle: ((Math.atan2(-t[1], t[0]) * 180) / Math.PI + 360) % 360,
         value: run.value,
         layer: look.on,
-        outlines: outlines.includes(null) ? null : (outlines as Segment[][][]),
+        outlines: null,
+        glyphs: isWhole ? glyphs : null,
         color: run.color === undefined ? look.color : indexColor(run.color),
         clip: null,
       });
@@ -541,10 +545,6 @@ const reflect = (angle: number): Matrix => {
 const zoom = (m: Matrix) => Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2]));
 const isDrawn = (run: Segment[]) =>
   run.length > 0 && run.every(s => s.every(v => Number.isFinite(v)));
-const mapSegment = (m: Matrix, s: Segment, dx = 0): Segment =>
-  s.map((v, i) =>
-    i % 2 ? m[1] * (s[i - 1] + dx) + m[3] * v + m[5] : m[0] * (v + dx) + m[2] * s[i + 1] + m[4],
-  );
 
 const polygon = (points: [number, number][]): Segment[] =>
   points.map((p, i) => [...p, ...points[(i + 1) % points.length]]);
@@ -709,13 +709,6 @@ export function indexColor(index: number): string {
   );
 }
 
-function* segmentsOf(shapes: Shape[], texts: TextRun[]) {
-  for (const shape of shapes) for (const run of shape.subpaths) yield* run;
-  for (const text of texts) {
-    for (const glyph of text.outlines ?? []) for (const run of glyph) yield* run;
-  }
-}
-
 function extentOf(shapes: Shape[], places: (TextRun | Marker)[]): Rect {
   const r = {x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity};
   const add = (x: number, y: number) => {
@@ -724,34 +717,80 @@ function extentOf(shapes: Shape[], places: (TextRun | Marker)[]): Rect {
     r.y0 = Math.min(r.y0, y);
     r.y1 = Math.max(r.y1, y);
   };
-  const texts = places.filter(place => 'outlines' in place);
-  for (const s of segmentsOf(shapes, texts)) {
-    if (s.length === 4) {
-      add(s[0], s[1]);
-      add(s[2], s[3]);
-      continue;
-    }
-    // The control points of a curve lie outside it.
-    for (let t = 0; t <= 8; t++) {
-      const [a, b] = [t / 8, 1 - t / 8];
-      const w = [b * b * b, 3 * b * b * a, 3 * b * a * a, a * a * a];
-      add(
-        w[0] * s[0] + w[1] * s[2] + w[2] * s[4] + w[3] * s[6],
-        w[0] * s[1] + w[1] * s[3] + w[2] * s[5] + w[3] * s[7],
-      );
+  for (const shape of shapes) {
+    for (const run of shape.subpaths) {
+      for (const s of run) {
+        if (s.length === 4) {
+          add(s[0], s[1]);
+          add(s[2], s[3]);
+        } else for (const p of along(s)) add(...p);
+      }
     }
   }
-  for (const {x, y} of places) add(x, y);
+  const known = new Map<Segment[][], {points: [number, number][]; corners: [number, number][]}>();
+  for (const place of places) {
+    add(place.x, place.y);
+    const glyphs = 'glyphs' in place && place.glyphs;
+    if (!glyphs) continue;
+    glyphs.outlines.forEach((outline, i) => {
+      let letter = known.get(outline);
+      if (!letter) {
+        const points = outline.flat().flatMap(along);
+        const [xs, ys] = [points.map(p => p[0]), points.map(p => p[1])];
+        const [x0, x1] = [Math.min(...xs), Math.max(...xs)];
+        const [y0, y1] = [Math.min(...ys), Math.max(...ys)];
+        const corners: [number, number][] = [
+          [x0, y0],
+          [x1, y0],
+          [x1, y1],
+          [x0, y1],
+        ];
+        known.set(outline, (letter = {points, corners}));
+      }
+      const at = ([x, y]: [number, number]) => apply(glyphs.matrix, x + glyphs.offsets[i], y);
+      const isInside = letter.corners.every(corner => {
+        const [x, y] = at(corner);
+        return x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1;
+      });
+      // Only the few letters at the edge need a closer look.
+      if (!isInside) for (const point of letter.points) add(...at(point));
+    });
+  }
   return r.x0 <= r.x1 ? r : {x0: 0, y0: 0, x1: 100, y1: 100};
+}
+
+/** Points on a segment that show how far it reaches; the control points of a curve lie outside it. */
+function along(s: Segment): [number, number][] {
+  if (s.length === 4) {
+    return [
+      [s[0], s[1]],
+      [s[2], s[3]],
+    ];
+  }
+  return Array.from({length: 9}, (_, t) => {
+    const [a, b] = [t / 8, 1 - t / 8];
+    const w = [b * b * b, 3 * b * b * a, 3 * b * a * a, a * a * a];
+    return [
+      w[0] * s[0] + w[1] * s[2] + w[2] * s[4] + w[3] * s[6],
+      w[0] * s[1] + w[1] * s[3] + w[2] * s[5] + w[3] * s[7],
+    ];
+  });
 }
 
 /** To the top left, as drawings can be kilometres away from their origin. */
 function move(shapes: Shape[], texts: TextRun[], points: Marker[], dx: number, dy: number) {
-  for (const s of segmentsOf(shapes, texts)) {
-    for (let i = 0; i < s.length; i++) s[i] += i % 2 ? dy : dx;
+  for (const {subpaths} of shapes) {
+    for (const run of subpaths) {
+      for (const s of run) for (let i = 0; i < s.length; i++) s[i] += i % 2 ? dy : dx;
+    }
   }
   for (const place of [...texts, ...points]) {
     place.x += dx;
     place.y += dy;
+  }
+  for (const {glyphs} of texts) {
+    if (!glyphs) continue;
+    glyphs.matrix[4] += dx;
+    glyphs.matrix[5] += dy;
   }
 }

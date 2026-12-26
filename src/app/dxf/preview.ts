@@ -75,9 +75,15 @@ function outline(entities: Entity[], box: Rect): Path2D {
   return path;
 }
 
+/** Browsers take ever longer to add to a path that is already long. */
+const inParts = (entities: Entity[]) =>
+  Array.from({length: Math.ceil(entities.length / 500)}, (_, i) =>
+    entities.slice(i * 500, (i + 1) * 500),
+  );
+
 export interface Preview {
   /** Drawn as thin lines, whatever the zoom. */
-  lines: Path2D;
+  lines: Path2D[];
   /** Filled one by one, so that overlaps stay solid. */
   solids: Path2D[];
   /** Lines with a width, in points. */
@@ -88,10 +94,7 @@ export function preview(entities: Entity[], box: Rect, solid: boolean): Preview 
   const isSolid = (e: Entity) => e.type === 'solid';
   const isWide = (e: Entity) => solid && !e.style.fill && e.style.width >= THICK;
   return {
-    lines: outline(
-      entities.filter(e => !isSolid(e) && !isWide(e)),
-      box,
-    ),
+    lines: inParts(entities.filter(e => !isSolid(e) && !isWide(e))).map(part => outline(part, box)),
     solids: entities.filter(isSolid).map(e => outline([e], box)),
     wide: entities.filter(isWide).map(e => ({path: outline([e], box), width: e.style.width})),
   };

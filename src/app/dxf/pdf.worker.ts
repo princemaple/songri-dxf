@@ -5,6 +5,7 @@ import {decodeDxf} from './dxf-tags';
 import type {Glyph} from './dxf-text';
 import {FILLED, intersect} from './geometry';
 import type {Opened, PageContent, Rect, Request, Segment, Shape, TextRun} from './model';
+import {buffersOf, pack} from './pack';
 import {readDxf, turnPage} from './read-dxf';
 import {parsePath} from './svg-path';
 
@@ -61,7 +62,7 @@ async function handle(request: Request): Promise<{result: unknown; transfer?: Tr
       if (drawing) {
         const content = turnPage(drawing, request.turns);
         painter = new PagePainter(content);
-        return {result: content};
+        return sendPage(content);
       }
       const page = doc!.loadPage(request.index);
       list?.destroy();
@@ -97,7 +98,7 @@ async function handle(request: Request): Promise<{result: unknown; transfer?: Tr
       const annotations = page.isPDF() ? (page as Mupdf.PDFPage).getAnnotations().length : 0;
       const content = {...read(list, bounds), annotations};
       page.destroy();
-      return {result: content};
+      return sendPage(content);
     }
     case 'render': {
       if (painter) {
@@ -117,6 +118,11 @@ async function handle(request: Request): Promise<{result: unknown; transfer?: Tr
       return {result: bitmap, transfer: [bitmap]};
     }
   }
+}
+
+function sendPage(content: PageContent) {
+  const result = pack(content);
+  return {result, transfer: buffersOf(result)};
 }
 
 /**

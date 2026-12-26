@@ -1,9 +1,11 @@
 import {describe, expect, test} from 'bun:test';
 
+import {outlinesOf} from './curves';
 import {decodeDxf} from './dxf-tags';
 import type {Letters} from './dxf-text';
 import {convert} from './geometry';
 import type {PageContent} from './model';
+import {pack, unpack} from './pack';
 import {indexColor, readDxf, turnPage} from './read-dxf';
 import {writeDxf} from './write';
 
@@ -264,7 +266,10 @@ describe('reading a DXF', () => {
     const [front, back] = [[], [210, 0, 220, 0, 230, -1]].map(
       more => open([line(-50, -50, 50, 50), [...text, ...more]]).texts[0],
     );
-    const top = ({outlines}: typeof front) => outlines![0][0][2][1] - outlines![0][0][0][1];
+    const top = (text: typeof front) => {
+      const [[box]] = outlinesOf(text)!;
+      return box[2][1] - box[0][1];
+    };
     near([top(front) / MM, top(back) / MM], [-5, 5]);
     expect(back.angle).toBe(front.angle);
   });
@@ -317,6 +322,18 @@ describe('reading a DXF', () => {
     const {x0: left, y1: bottom} = again.extent!;
     near([(point.x - left) / MM, (bottom - point.y) / MM], [4, 3]);
     expect(point.layer!.name).toBe('Cut');
+  });
+
+  test('survives the trip from the worker', () => {
+    const page = open([
+      line(0, 0, 30, 20),
+      [0, 'CIRCLE', 8, 'A', 62, 1, 10, 5, 20, 5, 40, 5],
+      line(1, 0, 3, 2),
+      [0, 'TEXT', 8, '0', 40, 5, 1, 'AB', 10, 3, 20, 4],
+    ]);
+    const packed = pack(page);
+    expect(packed.looks).toHaveLength(2);
+    expect(unpack(structuredClone(packed))).toEqual(page);
   });
 
   test('says what it leaves out', () => {

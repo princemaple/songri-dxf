@@ -1,3 +1,4 @@
+import {outlinesOf} from './curves';
 import {fillAreas} from './fill';
 import type {PageContent, Rect, Segment, Shape, Style, TextRun} from './model';
 import {isPiece, mergePieces} from './solids';
@@ -123,7 +124,7 @@ export function convert(page: PageContent, box: Rect, options: ConvertOptions): 
 
   if (options.text) {
     for (const text of page.texts) {
-      if (options.textOutlines && text.outlines) continue;
+      if (options.textOutlines && (text.glyphs ?? text.outlines)) continue;
       if (contains(box, text.x, text.y) && (!text.clip || contains(text.clip, text.x, text.y))) {
         entities.push(toText(text, box));
       }
@@ -199,8 +200,9 @@ const styleKey = (s: Style) =>
   [s.color, s.width.toFixed(2), s.dashed, s.fill, !!s.text, s.weight, s.layer?.name].join('|');
 
 /** Each letter apart, so that ones that touch are not taken for one line. */
-function toShapes({outlines, color, clip, layer}: TextRun): Shape[] {
-  return (outlines ?? []).map(subpaths => ({
+function toShapes(text: TextRun): Shape[] {
+  const {color, clip, layer} = text;
+  return (outlinesOf(text) ?? []).map(subpaths => ({
     ...FILLED,
     color,
     text: true,

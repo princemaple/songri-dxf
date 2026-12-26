@@ -495,7 +495,7 @@ export class AppComponent implements OnDestroy {
           c.stroke(path);
         }
         c.lineWidth = 1.25 * pixel;
-        c.stroke(preview.lines);
+        for (const path of preview.lines) c.stroke(path);
       }
       c.fillStyle = 'rgb(37 99 235 / 0.06)';
       c.fillRect(...rect(box));
