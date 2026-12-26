@@ -6,6 +6,10 @@ import {thicken} from './thicken';
 
 /** How far, in points on paper, a converted curve may stray from the drawn one (about 0.0035 mm). */
 const TOLERANCE = 0.01;
+/** On drawings of many metres that would take millions of points, so there it grows with their size. */
+const DRAWING_SHARE = 1e-6;
+/** But never beyond this part of the curve itself, as one stray object can make a drawing huge. */
+const CURVE_SHARE = 1e-3;
 /** Ends closer than this, in points on paper, count as touching. */
 const JOIN_TOLERANCE = 0.03;
 
@@ -70,6 +74,7 @@ interface Piece {
 
 export function convert(page: PageContent, box: Rect, options: ConvertOptions): Entity[] {
   const groups = new Map<string, {style: Style; runs: Segment[][]}>();
+  const tolerance = toleranceOf(page);
   const isThick = (s: Shape) => options.thick && !options.solid && !s.dashed && s.width >= THICK;
   const lines = page.shapes.filter(shape => !shape.fill);
   const outlines = lines.filter(shape => !isThick(shape));
@@ -83,8 +88,8 @@ export function convert(page: PageContent, box: Rect, options: ConvertOptions): 
   for (const shape of outlines) {
     if (options.solid && shape.fill) {
       const style = styleOf(shape);
-      for (const area of fillAreas(shape, box, options.cut)) {
-        const loops = area.map(run => toLoop(flip(run))).filter(loop => loop.length > 1);
+      for (const area of fillAreas(shape, box, options.cut, tolerance)) {
+        const loops = area.map(run => toLoop(flip(run), tolerance)).filter(loop => loop.length > 1);
         if (loops.length) entities.push({type: 'solid', style, loops});
       }
       continue;
@@ -111,7 +116,7 @@ export function convert(page: PageContent, box: Rect, options: ConvertOptions): 
 
   for (const {style, runs} of groups.values()) {
     for (const run of joinRuns(dropRepeats(runs))) {
-      const entity = toEntity(flip(run), style);
+      const entity = toEntity(flip(run), style, tolerance);
       if (entity) entities.push(entity);
     }
   }
@@ -138,6 +143,7 @@ const thickOf = new WeakMap<PageContent, Shape[]>();
 function thickLines(page: PageContent, lines: Shape[]): Shape[] {
   let outlined = thickOf.get(page);
   if (!outlined) {
+    const tolerance = toleranceOf(page);
     const groups = new Map<string, Shape[]>();
     for (const line of lines) {
       const key = [styleKey(line), line.cap, line.join, JSON.stringify(line.clip)].join('|');
@@ -153,7 +159,7 @@ function thickLines(page: PageContent, lines: Shape[]): Shape[] {
         layer: group[0].layer,
         clip: group[0].clip,
         evenOdd: true,
-        subpaths: thicken(run, group[0]),
+        subpaths: thicken(run, group[0], tolerance),
       })),
     );
     thickOf.set(page, outlined);
@@ -439,8 +445,8 @@ export function joinRuns(runs: Segment[][]): Segment[][] {
   return out;
 }
 
-function toEntity(run: Segment[], style: Style): Entity | null {
-  const pieces = run.flatMap(toPieces);
+function toEntity(run: Segment[], style: Style, tolerance = TOLERANCE): Entity | null {
+  const pieces = run.flatMap(s => toPieces(s, tolerance));
   if (!pieces.length) return null;
 
   const first = pieces[0];
@@ -466,8 +472,8 @@ function toEntity(run: Segment[], style: Style): Entity | null {
 }
 
 /** The vertices of a closed run. */
-function toLoop(run: Segment[]): Vertex[] {
-  const entity = toEntity(run, {color: '', width: 0, dashed: false, fill: true});
+function toLoop(run: Segment[], tolerance: number): Vertex[] {
+  const entity = toEntity(run, {color: '', width: 0, dashed: false, fill: true}, tolerance);
   if (entity?.type === 'circle') return arcVertices(entity.x, entity.y, entity.r, 0, 360);
   return entity?.type === 'polyline' ? entity.vertices : [];
 }
@@ -504,7 +510,7 @@ function dropMidpoints(vertices: Vertex[], closed: boolean): Vertex[] {
 
 const degrees = (radians: number) => ((radians * 180) / Math.PI + 360) % 360;
 
-function toPieces(s: Segment): Piece[] {
+function toPieces(s: Segment, tolerance: number): Piece[] {
   const [x0, y0] = s;
   const [x1, y1] = [s[s.length - 2], s[s.length - 1]];
   if (s.length === 4) {
@@ -516,7 +522,7 @@ function toPieces(s: Segment): Piece[] {
 
   const pieces: Piece[] = [];
   let [px, py] = [x0, y0];
-  for (const [x, y] of flatten(s)) {
+  for (const [x, y] of flatten(s, tolerance)) {
     if (Math.hypot(x - px, y - py) < 1e-4) continue;
     pieces.push({x0: px, y0: py, x1: x, y1: y, bulge: 0});
     [px, py] = [x, y];
@@ -530,15 +536,26 @@ export function asCircle(run: Segment[]): {x: number; y: number; r: number} | nu
   return entity?.type === 'circle' ? entity : null;
 }
 
+/** How far curves of this page may stray at most, in points on paper. */
+function toleranceOf({extent, bounds}: PageContent): number {
+  const {x0, y0, x1, y1} = extent ?? bounds;
+  return Math.max(TOLERANCE, Math.hypot(x1 - x0, y1 - y0) * DRAWING_SHARE);
+}
+
 /** Points along a segment, without its start, close enough together to stand for it. */
-export function flatten(s: Segment): [number, number][] {
+export function flatten(s: Segment, tolerance: number): [number, number][] {
   const end: [number, number] = [s[s.length - 2], s[s.length - 1]];
   if (s.length === 4) return [end];
   const bend = Math.max(
     Math.hypot(s[0] - 2 * s[2] + s[4], s[1] - 2 * s[3] + s[5]),
     Math.hypot(s[2] - 2 * s[4] + s[6], s[3] - 2 * s[5] + s[7]),
   );
-  const count = Math.max(1, Math.ceil(Math.sqrt((0.75 * bend) / TOLERANCE)));
+  const size =
+    Math.hypot(s[2] - s[0], s[3] - s[1]) +
+    Math.hypot(s[4] - s[2], s[5] - s[3]) +
+    Math.hypot(s[6] - s[4], s[7] - s[5]);
+  const allowed = Math.max(TOLERANCE, Math.min(tolerance, size * CURVE_SHARE));
+  const count = Math.max(1, Math.ceil(Math.sqrt((0.75 * bend) / allowed)));
   return Array.from({length: count}, (_, i) =>
     i === count - 1 ? end : pointAt(s, (i + 1) / count),
   );

@@ -25,8 +25,9 @@ interface Loop {
  * The areas a shape fills, each as closed loops where every loop inside another is a hole.
  *
  * @param box cuts the areas off at its edge if `cut` is set, otherwise only picks those it touches
+ * @param tolerance how far curves may stray
  */
-export function fillAreas(shape: Shape, box: Rect, cut: boolean): Segment[][][] {
+export function fillAreas(shape: Shape, box: Rect, cut: boolean, tolerance: number): Segment[][][] {
   const areas: Segment[][][] = [];
   for (const loops of islands(shape.subpaths)) {
     const bounds = loops.map(loop => loop.bounds).reduce(around);
@@ -36,12 +37,21 @@ export function fillAreas(shape: Shape, box: Rect, cut: boolean): Segment[][][] 
     const limits = [...(cut ? [box] : []), ...(shape.clip ? [shape.clip] : [])];
     const crossed = limits.filter(limit => !holds(limit, bounds));
     const runs = loops.map(loop => loop.run);
-    if (!crossed.length && alternates(runs, shape.evenOdd)) {
-      areas.push(...nest(runs.flatMap(untie)));
+    if (!crossed.length && alternates(runs, shape.evenOdd, tolerance)) {
+      areas.push(
+        ...nest(
+          runs.flatMap(run => untie(run, tolerance)),
+          tolerance,
+        ),
+      );
       continue;
     }
 
-    let outline = unionD(runs.map(toPoints), ruleOf(shape.evenOdd), 4);
+    let outline = unionD(
+      runs.map(run => toPoints(run, tolerance)),
+      ruleOf(shape.evenOdd),
+      4,
+    );
     for (const {x0, y0, x1, y1} of crossed) {
       const corners = [
         {x: x0, y: y0},
@@ -51,7 +61,13 @@ export function fillAreas(shape: Shape, box: Rect, cut: boolean): Segment[][][] 
       ];
       outline = intersectD(outline, [corners], FillRule.NonZero, 4);
     }
-    if (outline.length) areas.push(...nest(outline.map(toRun).flatMap(untie)));
+    if (outline.length)
+      areas.push(
+        ...nest(
+          outline.map(toRun).flatMap(run => untie(run, tolerance)),
+          tolerance,
+        ),
+      );
   }
   return areas;
 }
@@ -60,7 +76,7 @@ export function fillAreas(shape: Shape, box: Rect, cut: boolean): Segment[][][] 
  * Split a loop wherever it comes back to a corner it has passed. A hole that touches the edge of its
  * shape can be drawn in one go with it, and some viewers then fill the hole.
  */
-function untie(run: Segment[]): Segment[][] {
+function untie(run: Segment[], tolerance: number): Segment[][] {
   const out: Segment[][] = [];
   const path: Segment[] = [];
   for (const segment of run) {
@@ -71,14 +87,14 @@ function untie(run: Segment[]): Segment[][] {
   }
   if (path.length) out.push(path);
   // Steps too short to see close on themselves at once, and leave nothing to fill.
-  return out.filter(loop => Math.abs(areaD(toPoints(loop))) > TOUCHING * TOUCHING);
+  return out.filter(loop => Math.abs(areaD(toPoints(loop, tolerance))) > TOUCHING * TOUCHING);
 }
 
 /** Each outer loop with its holes. What lies inside a hole is an area of its own: some viewers drop it. */
-function nest(runs: Segment[][]): Segment[][][] {
+function nest(runs: Segment[][], tolerance: number): Segment[][][] {
   if (runs.length < 2) return [runs];
   const loops = runs.map(run => {
-    const points = toPoints(run);
+    const points = toPoints(run, tolerance);
     return {run, points, size: Math.abs(areaD(points)), around: [] as number[]};
   });
   loops.forEach((inner, i) => {
@@ -106,17 +122,17 @@ function nest(runs: Segment[][]): Segment[][][] {
 const ruleOf = (evenOdd: boolean) => (evenOdd ? FillRule.EvenOdd : FillRule.NonZero);
 
 /** Whether loops can be used as they are. In DXF a loop in another always makes a hole. */
-function alternates(runs: Segment[][], evenOdd: boolean): boolean {
+function alternates(runs: Segment[][], evenOdd: boolean, tolerance: number): boolean {
   if (evenOdd) return true;
-  const paths = runs.map(toPoints);
+  const paths = runs.map(run => toPoints(run, tolerance));
   const area = (rule: FillRule) => Math.abs(areaPathsD(unionD(paths, rule, 4)));
   const filled = area(FillRule.NonZero);
   return Math.abs(filled - area(FillRule.EvenOdd)) <= filled * 1e-3;
 }
 
-function toPoints(run: Segment[]): Points {
+function toPoints(run: Segment[], tolerance: number): Points {
   const points = [{x: run[0][0], y: run[0][1]}];
-  for (const segment of run) for (const [x, y] of flatten(segment)) points.push({x, y});
+  for (const segment of run) for (const [x, y] of flatten(segment, tolerance)) points.push({x, y});
   return points;
 }
 

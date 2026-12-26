@@ -8,7 +8,11 @@ const ENDS = {butt: EndType.Butt, round: EndType.Round, square: EndType.Square};
 const JOINS = {miter: JoinType.Miter, round: JoinType.Round, bevel: JoinType.Bevel};
 
 /** The outline of a line as wide as it is drawn, as closed subpaths. */
-export function thicken(run: Segment[], {width, cap, join, miterLimit}: Shape): Segment[][] {
+export function thicken(
+  run: Segment[],
+  {width, cap, join, miterLimit}: Shape,
+  tolerance: number,
+): Segment[][] {
   const circle = asCircle(run);
   // Keeps true circles, which would otherwise come back as many short lines.
   if (circle && circle.r > width / 2) {
@@ -17,7 +21,7 @@ export function thicken(run: Segment[], {width, cap, join, miterLimit}: Shape): 
   }
 
   const points = [{x: run[0][0], y: run[0][1]}];
-  for (const segment of run) for (const [x, y] of flatten(segment)) points.push({x, y});
+  for (const segment of run) for (const [x, y] of flatten(segment, tolerance)) points.push({x, y});
   const last = points[points.length - 1];
   const closed =
     points.length > 3 && Math.hypot(last.x - points[0].x, last.y - points[0].y) <= CLOSED;

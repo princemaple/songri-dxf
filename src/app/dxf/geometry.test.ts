@@ -373,3 +373,23 @@ describe('solid fills', () => {
     expect(Number(/AcDbPolyline[\s\S]*?\n\s*43\n([\d.]+)/.exec(text)?.[1])).toBeCloseTo(0.7056, 3);
   });
 });
+
+describe('curves on huge drawings', () => {
+  const pointsOf = (curve: Segment, size: number) => {
+    const area = {x0: 0, y0: 0, x1: size, y1: size};
+    const [e] = convert({...page(shape([[curve]])), bounds: area}, area, all);
+    return e.type === 'polyline' ? e.vertices.length : 0;
+  };
+
+  test('take fewer points, but stay round', () => {
+    const letter: Segment = [100, 100, 100, 1500, 400, 1900, 1900, 2000];
+    const [fine, coarse] = [pointsOf(letter, 5000), pointsOf(letter, 3e6)];
+    expect(coarse).toBeLessThan(fine / 5);
+    expect(coarse).toBeGreaterThan(10);
+  });
+
+  test('stay as they are when small, however far away the rest of the drawing is', () => {
+    const small: Segment = [10, 10, 10, 12, 11, 13, 15, 13];
+    expect(pointsOf(small, 3e6)).toBe(pointsOf(small, 100));
+  });
+});
