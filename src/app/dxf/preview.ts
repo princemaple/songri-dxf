@@ -1,6 +1,7 @@
 import {Entity, THICK, Vertex, circleOf} from './geometry';
 import type {Rect} from './model';
 
+const MARKER = 2;
 const radians = (degrees: number) => (degrees * Math.PI) / 180;
 
 /** The converted entities themselves, back in page coordinates, so the preview shows the result. */
@@ -54,6 +55,14 @@ function outline(entities: Entity[], box: Rect): Path2D {
         path.lineTo(...at(w, h));
         path.lineTo(...at(0, h));
         path.closePath();
+        break;
+      }
+      case 'point': {
+        const [x, y] = [X(entity.x), Y(entity.y)];
+        path.moveTo(x - MARKER, y);
+        path.lineTo(x + MARKER, y);
+        path.moveTo(x, y - MARKER);
+        path.lineTo(x, y + MARKER);
         break;
       }
       case 'polyline':

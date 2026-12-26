@@ -24,6 +24,25 @@ const HINTS: Record<Mode, string> = {
   measure: '点两个点，会自动吸附到线的端点 · 滚轮缩放',
   pan: '拖动平移 · 滚轮缩放',
 };
+/** What to call the parts of a DXF that are left out. */
+const SKIPPED: Record<string, string> = {
+  MULTILEADER: '多重引线',
+  LEADER_ARROW: '引线箭头',
+  LAYOUT: '布局（图纸空间）',
+  XCLIP: '图块裁剪',
+  IMAGE: '图片',
+  WIPEOUT: '遮罩',
+  '3DSOLID': '三维实体',
+  INSERT: '缺少内容的图块',
+  XLINE: '构造线',
+  RAY: '射线',
+  OLE2FRAME: '嵌入对象',
+};
+const ERRORS: Record<string, string> = {
+  password: '这个 PDF 有密码，请先去掉密码',
+  dwg: '这是 DWG 文件，请先另存为 DXF',
+  binary: '这是二进制 DXF，请另存为普通（ASCII）DXF',
+};
 const SNAP_PIXELS = 10;
 /** Smaller frames on screen are parts of letters and symbols, not something to select. */
 const FRAME_PIXELS = 16;
@@ -56,6 +75,7 @@ export class AppComponent implements OnDestroy {
   ];
 
   fileName = signal('');
+  kind = signal<'pdf' | 'dxf'>('pdf');
   pages = signal(0);
   index = signal(0);
   /** Quarter turns clockwise. */
@@ -83,6 +103,11 @@ export class AppComponent implements OnDestroy {
   private hover = signal<Point | null>(null);
 
   shownToggles = computed(() => this.toggles.filter(t => !t.outlineOnly || !this.options().solid));
+  skipped = computed(() =>
+    (this.content()?.skipped ?? [])
+      .map(([kind, count]) => `${SKIPPED[kind] ?? kind}${count > 1 ? ` ${count} 个` : ''}`)
+      .join('、'),
+  );
   hint = computed(() => HINTS[this.mode()]);
   entities = computed(() => {
     const [content, box] = [this.content(), this.box()];
@@ -155,17 +180,20 @@ export class AppComponent implements OnDestroy {
     const turn = ++this.opening;
     this.loading.set(true);
     try {
-      const pages = await this.pdf.open(await file.arrayBuffer());
+      const {pages, kind} = await this.pdf.open(await file.arrayBuffer());
       if (turn !== this.opening) return;
       this.fileName.set(file.name);
       this.pages.set(pages);
+      this.kind.set(kind);
+      // Text in a DXF is better kept as text: its font is not in the file, so its outlines are not either.
+      this.options.update(options => ({...options, textOutlines: kind === 'pdf'}));
       this.ratio.set(1);
       this.turns = 0;
       this.annotations.set(false);
       await this.go(0);
     } catch (error) {
-      const locked = error instanceof Error && error.message === 'password';
-      this.say(locked ? '这个 PDF 有密码，请先去掉密码' : '打不开这个文件，请确认是 PDF');
+      const reason = error instanceof Error ? ERRORS[error.message] : undefined;
+      this.say(reason ?? '打不开这个文件，请确认是 PDF 或 DXF');
       console.error(error);
     } finally {
       if (turn === this.opening) this.loading.set(false);
@@ -237,7 +265,14 @@ export class AppComponent implements OnDestroy {
   }
 
   selectAll() {
-    this.box.set(this.content()!.bounds);
+    const {extent, bounds} = this.content()!;
+    this.box.set(extent ?? bounds);
+  }
+
+  private fitScale(): number {
+    const {x0, y0, x1, y1} = this.content()!.bounds;
+    const {width, height} = this.viewport();
+    return Math.min(width / (x1 - x0), height / (y1 - y0)) * 0.94;
   }
 
   fit() {
@@ -245,7 +280,7 @@ export class AppComponent implements OnDestroy {
     const {width, height} = this.viewport();
     if (!bounds || !width || !height) return;
     const [w, h] = [bounds.x1 - bounds.x0, bounds.y1 - bounds.y0];
-    const scale = Math.min(width / w, height / h) * 0.94;
+    const scale = this.fitScale();
     this.fitted = true;
     this.view.set({
       scale,
@@ -261,7 +296,10 @@ export class AppComponent implements OnDestroy {
     const url = URL.createObjectURL(new Blob([text], {type: 'application/dxf'}));
     const link = document.createElement('a');
     link.href = url;
-    link.download = `${this.fileName().replace(/\.pdf$/i, '')}${this.pages() > 1 ? `-p${this.index() + 1}` : ''}.dxf`;
+    const name = this.fileName().replace(/\.(pdf|dxf)$/i, '');
+    // Part of a DXF must not take the name of the whole.
+    const part = this.kind() === 'dxf' ? '-部分' : this.pages() > 1 ? `-p${this.index() + 1}` : '';
+    link.download = `${name}${part}.dxf`;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
     this.say('已下载 DXF');
@@ -342,7 +380,8 @@ export class AppComponent implements OnDestroy {
     // Some mice report lines instead of pixels.
     const delta = event.deltaY * (event.deltaMode === 1 ? 33 : 1);
     this.view.update(v => {
-      const scale = Math.min(2000, Math.max(0.02, v.scale * Math.exp(-delta * 0.0015)));
+      const least = Math.min(0.02, this.fitScale() / 4);
+      const scale = Math.min(2000, Math.max(least, v.scale * Math.exp(-delta * 0.0015)));
       return {scale, x: x - event.offsetX / scale, y: y - event.offsetY / scale};
     });
   }

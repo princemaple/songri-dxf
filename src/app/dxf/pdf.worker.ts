@@ -1,7 +1,11 @@
 import type * as Mupdf from 'mupdf';
 
+import {PagePainter} from './draw-page';
+import {decodeDxf} from './dxf-tags';
+import type {Glyph} from './dxf-text';
 import {FILLED, intersect} from './geometry';
-import type {PageContent, Rect, Request, Segment, Shape, TextRun} from './model';
+import type {Opened, PageContent, Rect, Request, Segment, Shape, TextRun} from './model';
+import {readDxf, turnPage} from './read-dxf';
 import {parsePath} from './svg-path';
 
 // In the order MuPDF numbers them.
@@ -11,6 +15,9 @@ const JOINS = ['miter', 'round', 'bevel'] as const;
 let mupdf: typeof Mupdf;
 let doc: Mupdf.Document | undefined;
 let list: Mupdf.DisplayList | undefined;
+/** The open file if it is a DXF, and what draws it. */
+let drawing: PageContent | undefined;
+let painter: PagePainter | undefined;
 
 // MuPDF is served as is, next to its .wasm file, because it finds that file by its own URL.
 const ready = import(/* @vite-ignore */ new URL('/mupdf/mupdf.js', self.location.href).href).then(
@@ -34,6 +41,11 @@ self.onmessage = ({data: {id, request}}: MessageEvent<{id: number; request: Requ
 async function handle(request: Request): Promise<{result: unknown; transfer?: Transferable[]}> {
   switch (request.type) {
     case 'open': {
+      const start = new TextDecoder('latin1').decode(request.data.slice(0, 1024));
+      if (!start.includes('%PDF-')) {
+        drawing = readDxf(decodeDxf(request.data), letter);
+        return {result: {pages: 1, kind: 'dxf'} satisfies Opened};
+      }
       const opened = mupdf.Document.openDocument(request.data, 'application/pdf');
       if (opened.needsPassword()) {
         opened.destroy();
@@ -42,9 +54,15 @@ async function handle(request: Request): Promise<{result: unknown; transfer?: Tr
       const pages = opened.countPages();
       doc?.destroy();
       doc = opened;
-      return {result: pages};
+      drawing = painter = undefined;
+      return {result: {pages, kind: 'pdf'} satisfies Opened};
     }
     case 'page': {
+      if (drawing) {
+        const content = turnPage(drawing, request.turns);
+        painter = new PagePainter(content);
+        return {result: content};
+      }
       const page = doc!.loadPage(request.index);
       list?.destroy();
       const [x0, y0, x1, y1] = page.getBounds();
@@ -82,6 +100,10 @@ async function handle(request: Request): Promise<{result: unknown; transfer?: Tr
       return {result: content};
     }
     case 'render': {
+      if (painter) {
+        const bitmap = painter.render(request);
+        return {result: bitmap, transfer: [bitmap]};
+      }
       const {scale, x, y, width, height} = request;
       const pixmap = new mupdf.Pixmap(mupdf.ColorSpace.DeviceRGB, [0, 0, width, height], true);
       pixmap.clear(255);
@@ -135,6 +157,24 @@ function findOutline(font: Mupdf.Font, glyph: number, unicode: number): Segment[
 
   const d = /<path id="font[^"]*" d="([^"]*)"/.exec(svg)?.[1];
   return d === undefined ? null : parsePath(d);
+}
+
+let fonts: Mupdf.Font[] | undefined;
+const letters = new Map<string, Glyph>();
+/** A letter for text in a DXF, which only names its font. */
+function letter(value: string): Glyph {
+  let glyph = letters.get(value);
+  if (!glyph) {
+    fonts ??= [new mupdf.Font('Helvetica'), new mupdf.Font('zh-Hans')];
+    const unicode = value.codePointAt(0)!;
+    const font = fonts.find(f => f.encodeCharacter(unicode) > 0);
+    const index = font?.encodeCharacter(unicode) ?? 0;
+    glyph = font
+      ? {outline: findOutline(font, index, unicode), advance: font.advanceGlyph(index)}
+      : {outline: null, advance: 0.6};
+    letters.set(value, glyph);
+  }
+  return glyph;
 }
 
 function read(

@@ -1,4 +1,4 @@
-import type {PageContent, Request} from './model';
+import type {Opened, PageContent, Request} from './model';
 
 interface Pending {
   resolve(value: unknown): void;
@@ -24,8 +24,7 @@ export class Pdf {
     };
   }
 
-  /** @returns the number of pages */
-  open(data: ArrayBuffer): Promise<number> {
+  open(data: ArrayBuffer): Promise<Opened> {
     return this.send({type: 'open', data}, [data]);
   }
 

@@ -34,7 +34,16 @@ export type Entity = {style: Style} & (
   | {type: 'arc'; x: number; y: number; r: number; start: number; end: number}
   | {type: 'circle'; x: number; y: number; r: number}
   | {type: 'solid'; loops: Vertex[][]}
-  | {type: 'text'; x: number; y: number; size: number; angle: number; value: string}
+  | {type: 'point'; x: number; y: number}
+  | {
+      type: 'text';
+      x: number;
+      y: number;
+      size: number;
+      stretch?: number;
+      angle: number;
+      value: string;
+    }
 );
 
 export interface ConvertOptions {
@@ -72,10 +81,9 @@ export function convert(page: PageContent, box: Rect, options: ConvertOptions): 
 
   for (const shape of outlines) {
     if (options.solid && shape.fill) {
-      const {color, width, dashed, fill, text} = shape;
+      const style = styleOf(shape);
       for (const area of fillAreas(shape, box, options.cut)) {
         const loops = area.map(run => toLoop(flip(run))).filter(loop => loop.length > 1);
-        const style = {color, width, dashed, fill, text};
         if (loops.length) entities.push({type: 'solid', style, loops});
       }
       continue;
@@ -87,8 +95,7 @@ export function convert(page: PageContent, box: Rect, options: ConvertOptions): 
     const key = styleKey(shape);
     let group = groups.get(key);
     if (!group) {
-      const {color, width, dashed, fill, text} = shape;
-      groups.set(key, (group = {style: {color, width, dashed, fill, text}, runs: []}));
+      groups.set(key, (group = {style: styleOf(shape), runs: []}));
     }
 
     for (const subpath of shape.subpaths) {
@@ -106,6 +113,12 @@ export function convert(page: PageContent, box: Rect, options: ConvertOptions): 
       const entity = toEntity(flip(run), style);
       if (entity) entities.push(entity);
     }
+  }
+
+  for (const {x, y, color, layer} of page.points ?? []) {
+    if (!contains(box, x, y)) continue;
+    const style = {color, width: 0, dashed: false, fill: false, layer};
+    entities.push({type: 'point', style, x: x - box.x0, y: box.y1 - y});
   }
 
   if (options.text) {
@@ -136,6 +149,7 @@ function thickLines(page: PageContent, lines: Shape[]): Shape[] {
       joinRuns(dropRepeats(group.flatMap(line => line.subpaths))).map(run => ({
         ...FILLED,
         color: group[0].color,
+        layer: group[0].layer,
         clip: group[0].clip,
         evenOdd: true,
         subpaths: thicken(run, group[0]),
@@ -172,14 +186,25 @@ function solids(page: PageContent): Shape[] {
   return merged;
 }
 
-const styleKey = (s: Style) => `${s.color}|${s.width.toFixed(2)}|${s.dashed}|${s.fill}|${!!s.text}`;
+const styleOf = ({color, width, dashed, fill, text, layer, weight}: Style): Style => ({
+  color,
+  width,
+  dashed,
+  fill,
+  text,
+  layer,
+  weight,
+});
+const styleKey = (s: Style) =>
+  [s.color, s.width.toFixed(2), s.dashed, s.fill, !!s.text, s.weight, s.layer?.name].join('|');
 
 /** Each letter apart, so that ones that touch are not taken for one line. */
-function toShapes({outlines, color, clip}: TextRun): Shape[] {
+function toShapes({outlines, color, clip, layer}: TextRun): Shape[] {
   return (outlines ?? []).map(subpaths => ({
     ...FILLED,
     color,
     text: true,
+    layer,
     subpaths,
     clip,
   }));
@@ -188,10 +213,11 @@ function toShapes({outlines, color, clip}: TextRun): Shape[] {
 function toText(text: TextRun, box: Rect): Entity {
   return {
     type: 'text',
-    style: {color: text.color, width: 0, dashed: false, fill: false},
+    style: {color: text.color, width: 0, dashed: false, fill: false, layer: text.layer},
     x: text.x - box.x0,
     y: box.y1 - text.y,
     size: text.size,
+    stretch: text.stretch,
     angle: text.angle,
     value: text.value,
   };

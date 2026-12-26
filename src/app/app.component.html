@@ -9,7 +9,7 @@
   >
     <img class="h-9 w-9" src="assets/logo.svg" alt="" />
     <div class="min-w-0">
-      <h1 class="m-0 text-lg leading-tight font-semibold text-slate-900">PDF 转 DXF</h1>
+      <h1 class="m-0 text-lg leading-tight font-semibold text-slate-900">PDF / DXF 转 DXF</h1>
       <p class="m-0 truncate text-xs text-slate-500">
         {{ fileName() || '框选一块区域，只转换这一块 · 在浏览器本地完成，文件不会上传' }}
       </p>
@@ -20,7 +20,14 @@
     </picture>
   </header>
 
-  <input #file id="file" type="file" accept="application/pdf,.pdf" (change)="pick(file)" hidden />
+  <input
+    #file
+    id="file"
+    type="file"
+    accept="application/pdf,.pdf,.dxf"
+    (change)="pick(file)"
+    hidden
+  />
 
   <main class="flex min-h-0 flex-1 flex-col md:flex-row">
     <section class="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-slate-200">
@@ -47,7 +54,7 @@
             ></span>
             <span>正在打开…</span>
           } @else {
-            <span class="text-base font-medium text-slate-700">点击选择 PDF</span>
+            <span class="text-base font-medium text-slate-700">点击选择 PDF 或 DXF</span>
             <span class="text-sm">或拖入文件</span>
           }
         </label>
@@ -119,13 +126,34 @@
           }
         </div>
 
-        @if (!page.shapes.length) {
+        @if (
+          kind() === 'dxf' && !page.shapes.length && !page.texts.length && !page.points?.length
+        ) {
+          <p class="m-0 rounded-md bg-amber-50 p-3 text-amber-900" role="alert">
+            这个 DXF 里没有能显示的图形。
+          </p>
+        } @else if (kind() === 'pdf' && !page.shapes.length) {
           <p class="m-0 rounded-md bg-amber-50 p-3 text-amber-900" role="alert">
             这一页没有矢量线条，可能是扫描件或图片，无法转换。
           </p>
         } @else if (page.hasPatterns) {
           <p class="m-0 rounded-md bg-amber-50 p-3 text-amber-900">
-            这一页有图案填充，图案不会导出。
+            {{ kind() === 'dxf' ? '图里' : '这一页' }}有图案填充，图案不会导出。
+          </p>
+        }
+        @if (skipped()) {
+          <p class="m-0 rounded-md bg-amber-50 p-3 text-amber-900">
+            以下内容不支持，没有显示，也不会导出：{{ skipped() }}。
+          </p>
+        }
+        @if (page.unitless) {
+          <p class="m-0 rounded-md bg-amber-50 p-3 text-amber-900">
+            文件没有写明单位，已按 mm 处理，请核对尺寸。
+          </p>
+        }
+        @if (kind() === 'dxf' && page.texts.length) {
+          <p class="m-0 text-xs text-slate-500">
+            文字用替代字体显示，可能和原图不同；导出时默认保留为文字。
           </p>
         }
 
@@ -211,7 +239,7 @@
             class="cursor-pointer rounded-md border-0 bg-slate-100 px-3 py-2 text-slate-700 hover:bg-slate-200"
             (click)="selectAll()"
           >
-            选择整页
+            {{ kind() === 'dxf' ? '选择全部' : '选择整页' }}
           </button>
         }
 
