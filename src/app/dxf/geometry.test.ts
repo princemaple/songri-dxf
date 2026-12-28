@@ -374,6 +374,22 @@ describe('solid fills', () => {
   });
 });
 
+test('the DXF opens on the whole selection, with smooth circles', () => {
+  const view = (width: number, height: number) => {
+    const text = writeDxf(convert(page(shape([[[0, 50, 9, 50]]])), box, all), 1, {width, height});
+    const lines = text.split(/\r?\n/).map(l => l.trim());
+    const start = lines.indexOf('AcDbViewportTableRecord') + 1;
+    const pairs = lines.slice(start, lines.indexOf('ENDTAB', start));
+    const values = new Map<string, number>();
+    for (let i = 0; i < pairs.length; i += 2) values.set(pairs[i], Number(pairs[i + 1]));
+    return [12, 22, 40, 72].map(code => values.get(String(code)));
+  };
+  const mm = 25.4 / 72;
+  const wide = view(300, 60);
+  [150 * mm, 30 * mm, 220 * mm, 20000].forEach((v, i) => expect(wide[i]).toBeCloseTo(v, 6));
+  expect(view(60, 300)[2]).toBeCloseTo(330 * mm, 6);
+});
+
 describe('curves on huge drawings', () => {
   const pointsOf = (curve: Segment, size: number) => {
     const area = {x0: 0, y0: 0, x1: size, y1: size};
