@@ -374,6 +374,47 @@ describe('solid fills', () => {
   });
 });
 
+describe('round lines among solid fills', () => {
+  const solidly = {...all, solid: true};
+  const round = {width: 4, cap: 'round', join: 'round'} as const;
+  const types = (...shapes: Shape[]) => convert(page(...shapes), box, solidly).map(e => e.type);
+  const line = [[20, 50, 60, 50]];
+
+  test('round ends become part of a fill', () => {
+    const [fill] = convert(page(shape([line], round)), box, solidly);
+    if (fill.type !== 'solid') throw new Error(fill.type);
+    const xs = fill.loops[0].map(v => v.x);
+    expect(Math.min(...xs)).toBeCloseTo(18, 1);
+    expect(Math.max(...xs)).toBeCloseTo(62, 1);
+  });
+
+  test('a dot, which is a round line without length, is kept', () => {
+    expect(types(shape([[[50, 50, 50, 50]]], round))).toEqual(['solid']);
+  });
+
+  test('round corners count, smooth curves and closed circles stay lines', () => {
+    const square = solid([20, 20], [60, 20], [60, 60], [20, 60]);
+    expect(types(shape([square], round))).toEqual(['solid']);
+    expect(types(shape([circle(50, 50, 20)], round))).toEqual(['circle']);
+    const arc = [quarter(50, 50, 20, 0), quarter(50, 50, 20, 1)];
+    expect(types(shape([arc], {...round, cap: 'butt'}))).toEqual(['arc']);
+  });
+
+  test('thin and dashed lines stay lines', () => {
+    expect(types(shape([line], {...round, width: 0.2}))).toEqual(['polyline']);
+    expect(types(shape([line], {...round, dashed: true}))).toEqual(['polyline']);
+  });
+
+  test('do not mix with the outlines of all thick lines', () => {
+    const content = page(shape([line], {width: 4}), shape([circle(50, 50, 20)], round));
+    const count = (options: ConvertOptions) =>
+      convert(content, box, options).filter(e => e.style.fill).length;
+    expect(count(solidly)).toBe(0);
+    expect(count({...all, thick: true})).toBe(3);
+    expect(count(solidly)).toBe(0);
+  });
+});
+
 test('the DXF opens on the whole selection, with smooth circles', () => {
   const view = (width: number, height: number) => {
     const text = writeDxf(convert(page(shape([[[0, 50, 9, 50]]])), box, all), 1, {width, height});

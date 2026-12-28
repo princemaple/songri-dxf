@@ -1,11 +1,45 @@
 import {EndType, JoinType, inflatePathsD} from 'clipper2-ts';
 
-import {asCircle, flatten} from './geometry';
+import {asCircle, flatten, reverse} from './geometry';
 import type {Segment, Shape} from './model';
 
 const CLOSED = 0.03;
 const ENDS = {butt: EndType.Butt, round: EndType.Round, square: EndType.Square};
 const JOINS = {miter: JoinType.Miter, round: JoinType.Round, bevel: JoinType.Bevel};
+
+/** Corners flatter than this, in radians, look the same whether they are round or sharp. */
+const FLAT = Math.PI / 6;
+
+/**
+ * Whether a line has round ends or corners that show. DXF lines with a width always end square and
+ * turn sharp corners, so only an outline can keep them.
+ */
+export function needsOutline(run: Segment[], {cap, join}: Shape): boolean {
+  const last = run[run.length - 1];
+  const [x, y] = last.slice(-2);
+  const closed = run.length > 1 && Math.hypot(x - run[0][0], y - run[0][1]) <= CLOSED;
+  if (cap === 'round' && !closed) return true;
+  if (join !== 'round') return false;
+  return run.some((next, i) => {
+    const before = i ? run[i - 1] : closed && last;
+    return !!before && turnBetween(before, next) > FLAT;
+  });
+}
+
+function turnBetween(before: Segment, next: Segment): number {
+  const [ax, ay] = direction(reverse(before)).map(v => -v);
+  const [bx, by] = direction(next);
+  return Math.abs(Math.atan2(ax * by - ay * bx, ax * bx + ay * by));
+}
+
+/** Towards the first point that differs from the start. */
+function direction(values: number[]): [number, number] {
+  for (let i = 2; i < values.length; i += 2) {
+    const [dx, dy] = [values[i] - values[0], values[i + 1] - values[1]];
+    if (Math.hypot(dx, dy) > 1e-4) return [dx, dy];
+  }
+  return [0, 0];
+}
 
 /** The outline of a line as wide as it is drawn, as closed subpaths. */
 export function thicken(
