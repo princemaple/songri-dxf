@@ -66,12 +66,27 @@ export class AppComponent implements OnDestroy {
     {solid: true, label: '实心'},
     {solid: false, label: '轮廓线'},
   ];
-  readonly toggles: {key: keyof ConvertOptions; label: string; outlineOnly?: boolean}[] = [
+  readonly toggles: {
+    key: keyof ConvertOptions;
+    label: string;
+    help?: string;
+    shown?: () => boolean;
+  }[] = [
     {key: 'cut', label: '在框边剪断线条'},
     {key: 'fills', label: '包含填充图形'},
     {key: 'text', label: '包含文字'},
     {key: 'textOutlines', label: '文字转成图形'},
-    {key: 'thick', label: '粗线（0.1 mm 起）转成轮廓线', outlineOnly: true},
+    {key: 'thick', label: '粗线（0.1 mm 起）转成轮廓线', shown: () => !this.options().solid},
+    {
+      key: 'round',
+      label: '保留粗线的圆头圆角',
+      help:
+        'DXF 里带宽度的线只能是方头尖角。打开后，圆头或圆角的粗线（0.1 mm 起）会转成填充图形，外观和 PDF 一致。\n' +
+        '打开：用于印刷、激光打标，或要求外观准确时。\n' +
+        '关闭：需要在 CAD 里继续编辑这些线、修改线宽时。',
+      // Lines read from a DXF never have round ends.
+      shown: () => this.options().solid && this.kind() === 'pdf',
+    },
   ];
 
   fileName = signal('');
@@ -94,6 +109,7 @@ export class AppComponent implements OnDestroy {
     textOutlines: true,
     solid: true,
     thick: false,
+    round: true,
   });
   ratio = signal(1);
   /** The chosen area; `dragging` is the one still being drawn. */
@@ -102,7 +118,7 @@ export class AppComponent implements OnDestroy {
   points = signal<Point[]>([]);
   private hover = signal<Point | null>(null);
 
-  shownToggles = computed(() => this.toggles.filter(t => !t.outlineOnly || !this.options().solid));
+  shownToggles = computed(() => this.toggles.filter(t => t.shown?.() ?? true));
   skipped = computed(() =>
     (this.content()?.skipped ?? [])
       .map(([kind, count]) => `${SKIPPED[kind] ?? kind}${count > 1 ? ` ${count} 个` : ''}`)

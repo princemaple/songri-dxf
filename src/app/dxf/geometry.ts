@@ -62,6 +62,8 @@ export interface ConvertOptions {
   solid: boolean;
   /** Without `solid`: turn lines of at least `THICK` into outlines as wide as they are drawn. */
   thick: boolean;
+  /** With `solid`: fill the outline of thick lines with round ends or corners, which DXF lines cannot have. */
+  round: boolean;
 }
 
 interface Piece {
@@ -78,10 +80,11 @@ export function convert(page: PageContent, box: Rect, options: ConvertOptions): 
   const {solid} = options;
   const isRound = (s: Shape) => s.cap === 'round' || s.join === 'round';
   const isThick = (s: Shape) =>
-    !s.dashed && s.width >= THICK && (solid ? isRound(s) : options.thick);
+    !s.dashed && s.width >= THICK && (solid ? options.round && isRound(s) : options.thick);
   const lines = page.shapes.filter(shape => !shape.fill);
   const outlines = lines.filter(shape => !isThick(shape));
-  if (solid || options.thick) outlines.push(...thickLines(page, lines.filter(isThick), solid));
+  if (solid ? options.round : options.thick)
+    outlines.push(...thickLines(page, lines.filter(isThick), solid));
   if (options.fills) outlines.push(...solids(page));
   if (options.text && options.textOutlines) outlines.push(...page.texts.flatMap(toShapes));
 
