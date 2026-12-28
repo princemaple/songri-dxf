@@ -17,6 +17,11 @@ import {CAP_HEIGHT, type LayerInfo, type Style} from './model';
 export const MM_PER_POINT = 25.4 / 72;
 const NEAR_BLACK = 0x40;
 const DEFAULT_WEIGHT = -3;
+/** The most AutoCAD takes. At the writer's 100, circles turn into polygons when zoomed in. */
+const CIRCLE_SMOOTHNESS = 20000;
+/** Width over height that fits most CAD windows, with their panels open. */
+const WINDOW_ASPECT = 1.5;
+const VIEW_MARGIN = 1.1;
 
 function layerName(entity: Entity): string {
   const {color, width, dashed, fill, text, layer} = entity.style;
@@ -45,6 +50,7 @@ export function writeDxf(
   dxf.setVariable('$MEASUREMENT', {70: 1});
   dxf.setVariable('$EXTMIN', {10: 0, 20: 0, 30: 0});
   dxf.setVariable('$EXTMAX', {10: box.width * scale, 20: box.height * scale, 30: 0});
+  setView(dxf, box.width * scale, box.height * scale);
   dxf.addLType('DASHED', '__ __ __ ', [3 * ratio, -1.5 * ratio]);
 
   const layers = new Set<string>();
@@ -125,6 +131,22 @@ export function writeDxf(
     }
   }
   return dxf.stringify();
+}
+
+/** Open on the whole selection, with smooth curves. */
+function setView({document}: DxfWriter, width: number, height: number) {
+  const {modelSpace, activeVPort} = document;
+  // The writer asks for these when it saves, and would leave out the width.
+  modelSpace.centerView = () => point3d(width / 2, height / 2);
+  modelSpace.viewHeight = () => Math.max(height, width / WINDOW_ASPECT) * VIEW_MARGIN;
+
+  const write = activeVPort.dxfy.bind(activeVPort);
+  activeVPort.dxfy = dx => {
+    const {push} = dx;
+    dx.push = (code, value) => push.call(dx, code, code === 72 ? CIRCLE_SMOOTHNESS : value);
+    write(dx);
+    dx.push = push;
+  };
 }
 
 function addLayer(dxf: DxfWriter, name: string, {color, dashed}: Style | LayerInfo) {
