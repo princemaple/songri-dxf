@@ -51,6 +51,7 @@ const options = {
   textOutlines: false,
   solid: true,
   thick: false,
+  round: true,
 };
 const everything = (page: PageContent) => convert(page, page.extent!, options);
 const sizeOf = ({extent}: PageContent) => [

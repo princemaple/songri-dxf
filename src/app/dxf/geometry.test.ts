@@ -46,6 +46,7 @@ const all: ConvertOptions = {
   textOutlines: true,
   solid: false,
   thick: false,
+  round: true,
 };
 
 describe('clipping', () => {
@@ -403,6 +404,11 @@ describe('round lines among solid fills', () => {
   test('thin and dashed lines stay lines', () => {
     expect(types(shape([line], {...round, width: 0.2}))).toEqual(['polyline']);
     expect(types(shape([line], {...round, dashed: true}))).toEqual(['polyline']);
+  });
+
+  test('stay single lines with a width when asked to', () => {
+    const [entity] = convert(page(shape([line], round)), box, {...solidly, round: false});
+    expect([entity.type, entity.style.width]).toEqual(['polyline', 4]);
   });
 
   test('do not mix with the outlines of all thick lines', () => {
