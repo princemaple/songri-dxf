@@ -2,7 +2,7 @@ import {outlinesOf} from './curves';
 import {fillAreas} from './fill';
 import type {PageContent, Rect, Segment, Shape, Style, TextRun} from './model';
 import {isPiece, mergePieces} from './solids';
-import {thicken} from './thicken';
+import {needsOutline, thicken} from './thicken';
 
 /** How far, in points on paper, a converted curve may stray from the drawn one (about 0.0035 mm). */
 const TOLERANCE = 0.01;
@@ -75,10 +75,13 @@ interface Piece {
 export function convert(page: PageContent, box: Rect, options: ConvertOptions): Entity[] {
   const groups = new Map<string, {style: Style; runs: Segment[][]}>();
   const tolerance = toleranceOf(page);
-  const isThick = (s: Shape) => options.thick && !options.solid && !s.dashed && s.width >= THICK;
+  const {solid} = options;
+  const isRound = (s: Shape) => s.cap === 'round' || s.join === 'round';
+  const isThick = (s: Shape) =>
+    !s.dashed && s.width >= THICK && (solid ? isRound(s) : options.thick);
   const lines = page.shapes.filter(shape => !shape.fill);
   const outlines = lines.filter(shape => !isThick(shape));
-  if (options.thick) outlines.push(...thickLines(page, lines.filter(isThick)));
+  if (solid || options.thick) outlines.push(...thickLines(page, lines.filter(isThick), solid));
   if (options.fills) outlines.push(...solids(page));
   if (options.text && options.textOutlines) outlines.push(...page.texts.flatMap(toShapes));
 
@@ -138,10 +141,18 @@ export function convert(page: PageContent, box: Rect, options: ConvertOptions): 
   return entities;
 }
 
-const thickOf = new WeakMap<PageContent, Shape[]>();
-/** Outlines of thick lines. Done once per page, whatever the box. */
-function thickLines(page: PageContent, lines: Shape[]): Shape[] {
-  let outlined = thickOf.get(page);
+const thickOf = {
+  all: new WeakMap<PageContent, Shape[]>(),
+  round: new WeakMap<PageContent, Shape[]>(),
+};
+/**
+ * Outlines of thick lines. Done once per page, whatever the box.
+ *
+ * @param roundOnly leave lines alone that look the same without their round ends and corners
+ */
+function thickLines(page: PageContent, lines: Shape[], roundOnly: boolean): Shape[] {
+  const cache = roundOnly ? thickOf.round : thickOf.all;
+  let outlined = cache.get(page);
   if (!outlined) {
     const tolerance = toleranceOf(page);
     const groups = new Map<string, Shape[]>();
@@ -153,16 +164,19 @@ function thickLines(page: PageContent, lines: Shape[]): Shape[] {
     }
     // Lines that meet end to end become one, so that their corners come out whole.
     outlined = [...groups.values()].flatMap(group =>
-      joinRuns(dropRepeats(group.flatMap(line => line.subpaths))).map(run => ({
-        ...FILLED,
-        color: group[0].color,
-        layer: group[0].layer,
-        clip: group[0].clip,
-        evenOdd: true,
-        subpaths: thicken(run, group[0], tolerance),
-      })),
+      joinRuns(dropRepeats(group.flatMap(line => line.subpaths))).map(run => {
+        if (roundOnly && !needsOutline(run, group[0])) return {...group[0], subpaths: [run]};
+        return {
+          ...FILLED,
+          color: group[0].color,
+          layer: group[0].layer,
+          clip: group[0].clip,
+          evenOdd: true,
+          subpaths: thicken(run, group[0], tolerance),
+        };
+      }),
     );
-    thickOf.set(page, outlined);
+    cache.set(page, outlined);
   }
   return outlined;
 }
