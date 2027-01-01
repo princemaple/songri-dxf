@@ -23,5 +23,7 @@ bun run build
 
 Only vector PDFs can be converted. Scans have no lines to extract.
 
-MuPDF.js is licensed under the AGPL. Offering this app to people outside the company means publishing
-its source under the AGPL too, or buying a licence from Artifex.
+## Licence
+
+AGPL-3.0-or-later, see `LICENSE`. MuPDF.js has the same licence, which asks a public site to offer its
+source: keep this repo public and push before deploying.
